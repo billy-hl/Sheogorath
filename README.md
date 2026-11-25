@@ -115,7 +115,10 @@ Everyone holding `ufc.dmRole` gets a DM `ufc.dmMinutes` (default 30) before each
 ### 📜 Whispers read aloud
 *Requires a `dmRelay.channel`.*
 
-Anyone who DMs Sheogorath has the message posted in `dmRelay.channel`, quoted under their server name, with a line from him mocking them for it; he tells them in the DM that the hall has heard it. Only members of a guild with `dmRelay` set are relayed, never the bot's owner (errors reach them by DM), and at most once a minute per person. Text only: an attachment is mentioned, not reposted. Nobody is pinged.
+Anyone who DMs Sheogorath has the message posted in `dmRelay.channel`, quoted under their server name, with a line from him mocking them for it; he tells them in the DM that the hall has heard it. Only members of a guild with `dmRelay` set are relayed, never the bot's owner (see below), and at most once a minute per person. Text only: an attachment is mentioned, not reposted. Nobody is pinged.
+
+### 🏠 The owner's DMs go to Leviathan
+The bot's owner (`ADMIN_USER_ID`) talks to his own assistant by DMing Sheogorath. Each of his DMs is handed to the dashboard API on the same machine (`POST /api/dm` on `LEVIATHAN_API_URL`, default `http://127.0.0.1:3004`) and its answer is posted back, split at Discord's 2,000 characters; he sees the bot typing meanwhile. The words are the dashboard's: `journal: …` saves an entry, `add` / `schedule` / `book` / `remind me …` puts an event in his Google calendar, `undo` takes it back, `brief me` and `status` report the day, and anything else is a conversation with the dashboard's Sheogorath on Leviathan's own model. The Grok persona never sees these messages. A voice message is passed on as its link and transcribed there. The API's alerts (the Gmail sign-in, the router's firmware) DM him through Discord's REST API with this bot's token, so they arrive even while the bot is restarting. This replaced a Telegram bot on 2026-11-25.
 
 ### 🎬 Clips
 *Requires the `clips` feature and ffmpeg. Commentary also needs `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID`.*

@@ -77,6 +77,7 @@ const { logCommand, setClient: setAuditClient } = require('./utils/auditLog');
 const { setClient: setAiAuditClient } = require('./utils/aiAudit');
 const { watchDeletions } = require('./services/deletions');
 const { handleDirectMessage } = require('./services/dmRelay');
+const { isOwnerDm, handleOwnerDm } = require('./services/leviathanDm');
 const { askChatGPT } = require('./chat/discord');
 const { trimHistories } = require('./chat/respond');
 
@@ -385,11 +386,18 @@ client.on('messageCreate', async (message) => {
   if (message.system) return;
   lastInteractionTime = Date.now();
 
-  // A DM is read out to the hall (services/dmRelay.js), and that is all.
+  // A DM from the owner goes to his assistant on Leviathan
+  // (services/leviathanDm.js); anyone else's is read out to the hall
+  // (services/dmRelay.js). That is all a DM does.
   if (!message.guildId) {
     heardFrom(message.author.id);
-    await handleDirectMessage(message).catch((err) =>
-      console.error('[DmRelay] Failed:', err?.message || err));
+    if (isOwnerDm(message)) {
+      await handleOwnerDm(message).catch((err) =>
+        console.error('[LeviathanDm] Failed:', err?.message || err));
+    } else {
+      await handleDirectMessage(message).catch((err) =>
+        console.error('[DmRelay] Failed:', err?.message || err));
+    }
     return;
   }
 

@@ -4,8 +4,9 @@
  * `dmRelay.channel`, with a line from him mocking them for it.
  *
  * Only members of a guild that sets `dmRelay` are heard; a stranger who shares
- * no such guild is ignored. The bot's owner is never relayed, because error
- * notices go to them by DM and their replies are not for the hall.
+ * no such guild is ignored. The bot's owner is never relayed: their DMs go to
+ * their assistant on Leviathan (leviathanDm.js), and error notices reach them
+ * by DM too.
  *
  * The sender is told, in character, that the hall has heard it. Nobody should
  * find out from somebody else that their private message went public.

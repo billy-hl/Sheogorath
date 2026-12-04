@@ -61,6 +61,8 @@ async function ollamaCheck(content) {
         system: SYSTEM_PROMPT,
         // /no_think disables qwen3's chain-of-thought so we get YES/NO directly
         prompt: `/no_think\n${content}`,
+        // Ollama 0.40+ puts the reasoning in its own field and left response empty: off here
+        think: false,
         stream: false,
         options: { temperature: 0, num_predict: 64 },
       },

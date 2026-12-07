@@ -22,6 +22,13 @@ case "$game" in
     save_re='Save completed SUCCESSFULLY'
     save_wait=480
     ;;
+  enshrouded)
+    # Nothing to wait for: it is only ever stopped with nobody on, and it has
+    # saved since the last player left.
+    unit=enshrouded.service
+    save_re=''
+    save_wait=0
+    ;;
   *)
     echo "unknown game: ${game:-<none>}" >&2
     exit 2
@@ -47,7 +54,7 @@ case "$action" in
     echo "starting $unit"
     ;;
   stop)
-    if systemctl is-active --quiet "$unit"; then
+    if systemctl is-active --quiet "$unit" && [ "$save_wait" -gt 0 ]; then
       # Follow the journal from now, and stop following it the moment the save
       # line turns up (or the wait runs out), rather than when it next writes.
       coproc JOURNAL { exec journalctl -u "$unit" -f -n 0 -o cat; }
@@ -57,8 +64,8 @@ case "$action" in
         echo "no save seen in ${save_wait}s; stopping anyway"
       fi
       kill "$JOURNAL_PID" 2>/dev/null || true
-      systemctl stop "$unit"
     fi
+    systemctl is-active --quiet "$unit" && systemctl stop "$unit"
     echo "stopped $unit"
     ;;
 esac

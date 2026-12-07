@@ -233,6 +233,22 @@
           "minFreeMb": 3072,
           "startMinutes": 20,
           "colour": 12597547
+        },
+        {
+          "key": "enshrouded",
+          "name": "Enshrouded",
+          "log": "/home/allisteras/enshrouded/logs/enshrouded_server.log",
+          "joined": "\\[online\\] Added Peer #(\\d+)",
+          "left": "\\[online\\] Removed Peer #(\\d+)",
+          "ready": "Switching state from LoadEcsScene to Run|'Host_Online'",
+          "passwordFile": "/home/allisteras/enshrouded/enshrouded_server.json",
+          "passwordGroup": "Friend",
+          "howToJoin": "In Enshrouded, open Play, then Join, search for **Wabbajack**, and press Get password below for the password.",
+          "idleHours": 48,
+          "warnHours": 6,
+          "minFreeMb": 6144,
+          "startMinutes": 25,
+          "colour": 3447003
         }
       ],
       "channel": "1579523121499734098"

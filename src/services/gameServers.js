@@ -163,6 +163,10 @@ function readPassword(game) {
   if (!game.passwordFile) return null;
   try {
     const text = fs.readFileSync(game.passwordFile, 'utf8');
+    if (game.passwordGroup) {
+      const group = (JSON.parse(text).userGroups || []).find((g) => g.name === game.passwordGroup);
+      return group?.password || null;
+    }
     const m = new RegExp(`^\\s*${game.passwordKey}\\s*=\\s*(.*)$`, 'm').exec(text);
     return m ? m[1].trim().replace(/^"(.*)"$/, '$1') : null;
   } catch {
@@ -197,6 +201,10 @@ function readLog(guildId, game) {
     lv.ino = stat.ino;
     lv.pos = 0;
     lv.rest = '';
+    lv.ready = false;
+    // Lines already in the file happened before now, so they keep their own
+    // times. Lines that arrive after this read happen as they are read.
+    lv.catchingUp = true;
     // Read from the top, so the player list is rebuilt from what the log says.
     // A new file is a new run of the game: nobody carried over from the old one.
     edit(guildId, game.key, (st) => {
@@ -221,16 +229,20 @@ function readLog(guildId, game) {
   }
   const lines = chunk.split('\n');
   lv.rest = lines.pop();
+  const when = lv.catchingUp ? stampOf : () => Date.now();
+  lv.catchingUp = false;
 
+  const ready = game.ready ? new RegExp(game.ready) : null;
   const joined = game.joined ? new RegExp(game.joined) : null;
   const left = game.left ? new RegExp(game.left) : null;
   for (const line of lines) {
+    if (ready?.test(line)) lv.ready = true;
     const j = joined?.exec(line);
     if (j) {
       edit(guildId, game.key, (st) => {
         st.players[j[1]] = j[2] || j[1];
         st.idleSince = null;
-        st.lastPlayer = { name: j[2] || j[1], at: stampOf(line) };
+        st.lastPlayer = { name: j[2] || j[1], at: when(line) };
       });
       dropWarning(guildId, game.key).catch(() => {});
       continue;
@@ -239,7 +251,7 @@ function readLog(guildId, game) {
     if (l) {
       edit(guildId, game.key, (st) => {
         delete st.players[l[1]];
-        const at = stampOf(line);
+        const at = when(line);
         st.lastPlayer = { name: l[2] || l[1], at };
         if (Object.keys(st.players).length === 0) st.idleSince = Math.max(at, st.upAt || 0);
       });
@@ -348,7 +360,12 @@ function buildPanel(guildId, game) {
       break;
     case 'online':
       lines.push(`🟢 **Online** since ${ts(st.upAt || Date.now())}.`);
-      if (names.length) lines.push(`**On now (${names.length}):** ${names.map((n) => n.replace(/[*_`~|]/g, '')).join(', ')}`);
+      if (names.length) {
+        const named = Object.entries(st.players).filter(([id, n]) => n !== id).map(([, n]) => n.replace(/[*_`~|]/g, ''));
+        lines.push(named.length === names.length
+          ? `**On now (${names.length}):** ${named.join(', ')}`
+          : `**On now:** ${names.length} player${names.length === 1 ? '' : 's'}`);
+      }
       else {
         const due = stopDue(game, st);
         lines.push(`Nobody on.${due ? ` Stops by itself ${ts(due)} unless someone joins.` : ''}`);
@@ -363,7 +380,7 @@ function buildPanel(guildId, game) {
     default:
       lines.push('⚫ **Off.** Press Start and it will be up in a few minutes.');
   }
-  if (st.lastPlayer && !names.length) {
+  if (st.lastPlayer && !names.length && !/^\d+$/.test(st.lastPlayer.name)) {
     lines.push(`Last seen: ${st.lastPlayer.name.replace(/[*_`~|]/g, '')}, ${ts(st.lastPlayer.at)}.`);
   }
   if (game.howToJoin) lines.push('', `**How to join:** ${game.howToJoin}`);
@@ -537,7 +554,7 @@ async function tick(guildId, game) {
 
   switch (st.status) {
     case 'starting':
-      if (running && now - lv.activeSince >= SETTLE_MS) {
+      if (running && now - lv.activeSince >= SETTLE_MS && (!game.ready || lv.ready)) {
         edit(guildId, game.key, (s) => {
           s.status = 'online';
           s.upAt = now;

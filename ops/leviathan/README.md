@@ -25,3 +25,21 @@ sheogorath ALL=(root) NOPASSWD: /usr/local/bin/gameserver
 To add another game: a `case` entry in `gameserver` (its unit, the log line that
 means the world saved, how long to wait for it) and an entry under
 `gameServers.games` in `config/guilds.json`.
+
+## Enshrouded
+
+Installed 2026-12-07 as a Windows build under Wine (app 2278520), in
+`/home/allisteras/enshrouded`, with its own Wine prefix in
+`/home/allisteras/.wine-enshrouded`:
+
+```sh
+~/steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir ~/enshrouded +login anonymous +app_update 2278520 validate +quit
+WINEPREFIX=~/.wine-enshrouded WINEARCH=win64 WINEDEBUG=-all wineboot -i
+sudo install -m 644 enshrouded.service /etc/systemd/system/enshrouded.service
+sudo systemctl daemon-reload            # not enabled: the bot starts it
+```
+
+`enshrouded_server.json` is written on the first run. It is named Wabbajack,
+16 slots, and its user groups each have their own password. Only the Friend
+group's is handed out (Get password, Wabba Gang only). The Admin one stays on
+Leviathan. Friends outside the house need UDP 15637 forwarded to Leviathan.

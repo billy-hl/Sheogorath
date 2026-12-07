@@ -1,0 +1,31 @@
+# /etc/systemd/system/enshrouded.service
+#
+# The Enshrouded dedicated server, a Windows build run under Wine. A Game
+# Server: not enabled at boot. Sheogorath starts it on request through
+# /usr/local/bin/gameserver and stops it after 48 hours with nobody on.
+[Unit]
+Description=Enshrouded dedicated server (Wine)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=2
+
+[Service]
+Type=simple
+User=allisteras
+WorkingDirectory=/home/allisteras/enshrouded
+Environment=WINEPREFIX=/home/allisteras/.wine-enshrouded
+Environment=WINEDEBUG=-all
+Environment=WINEARCH=win64
+# Update first. The leading "-" means a Steam outage doesn't block the start.
+ExecStartPre=-/home/allisteras/steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir /home/allisteras/enshrouded +login anonymous +app_update 2278520 +quit
+ExecStart=/usr/bin/wine64 /home/allisteras/enshrouded/enshrouded_server.exe
+KillSignal=SIGINT
+TimeoutStartSec=20min
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=30
+SuccessExitStatus=0 130 143
+
+[Install]
+WantedBy=multi-user.target

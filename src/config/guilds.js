@@ -69,12 +69,19 @@ function normalizeGameServers(raw) {
       name: str(g.name) || String(g.key),
       // The game's own log, tailed for who joins and leaves.
       log: str(g.log),
-      // Regexes over that log. Group 1 is the player's id, group 2 their name.
+      // Regexes over that log. Group 1 is the player's id, group 2 their name
+      // (optional: a game that logs no names is shown as a count).
       joined: str(g.joined),
       left: str(g.left),
+      // A log line that means the world is loaded and people can join. Without
+      // one, a game counts as up once its process has run for a short while.
+      ready: str(g.ready),
       // Where the world password lives, and the key it sits under.
       passwordFile: str(g.passwordFile),
       passwordKey: str(g.passwordKey) || 'WorldPassword',
+      // For a JSON config with user groups (Enshrouded): the group whose
+      // password is handed out. Never any other group's.
+      passwordGroup: str(g.passwordGroup),
       // One line on how to find it in the game, shown on its panel.
       howToJoin: str(g.howToJoin),
       idleHours: hours(g.idleHours, 48),

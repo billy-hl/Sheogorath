@@ -57,3 +57,24 @@ sudo systemctl daemon-reload            # not enabled: the bot starts it
 16 slots, and its user groups each have their own password. Only the Friend
 group's is handed out (Get password, Wabba Gang only). The Admin one stays on
 Leviathan. Friends outside the house need UDP 15637 forwarded to Leviathan.
+
+## Firewall
+
+Leviathan runs ufw, which only lets in ports it has rules for. Each game needs
+its ports opened, and denied on Tailscale the way Dragonwilds' 7777/8888 are
+(the deny goes above the tailnet allow, so `insert 1`):
+
+```sh
+# 7 Days to Die
+sudo ufw insert 1 deny in on tailscale0 to any port 26900:26902 proto tcp comment '7 Days to Die: not over Tailscale'
+sudo ufw insert 1 deny in on tailscale0 to any port 26900:26902 proto udp comment '7 Days to Die: not over Tailscale'
+sudo ufw allow 26900:26902/tcp comment '7 Days to Die'
+sudo ufw allow 26900:26902/udp comment '7 Days to Die'
+# Enshrouded
+sudo ufw insert 1 deny in on tailscale0 to any port 15637 proto udp comment 'Enshrouded: not over Tailscale'
+sudo ufw allow 15637/udp comment 'Enshrouded'
+sudo ufw status numbered
+```
+
+If friends can't connect, `sudo journalctl -k | grep 'UFW BLOCK'` shows what
+is being dropped.

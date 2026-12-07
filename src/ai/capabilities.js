@@ -169,6 +169,11 @@ const CAPABILITIES = {
   bet:        { tier: 'auto',    targets: 'none',   immune: false, perHour: 6,  requires: 'ledger' },
   quote:      { tier: 'auto',    targets: 'none',   immune: false, perHour: 10, requires: 'ledger' },
 
+  // Starting a Game Server on Leviathan. Anyone may press Start on its panel,
+  // so anyone may ask him for it too. It only ever starts: stopping is the
+  // Idle Stop's, or a Creator's from the panel, never his from chat.
+  gameserver: { tier: 'auto',    targets: 'none',   immune: false, perHour: 6, requires: 'gameServers' },
+
   // Renaming somebody is where "harmless and reversible" stops being obviously
   // true: it changes how a person appears to everyone, and unlike a title it
   // replaces something they chose. Owners rename freely; everyone else's

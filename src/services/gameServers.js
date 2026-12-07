@@ -1,0 +1,720 @@
+'use strict';
+/**
+ * Game Servers: the games on Leviathan that people Start from a panel in
+ * Discord, and that Sheogorath Stops on his own once they have been Idle for a
+ * while (see CONTEXT.md for the words, docs/adr/0001 for why it goes through
+ * one script).
+ *
+ * One panel per Game Server sits in the guild's game-servers channel: what it
+ * is doing, who is on, when its Idle Stop is due, and the buttons. Anyone may
+ * Start one or Keep it Up; a Creator may Stop one by hand, and only when it is
+ * empty. Everything that happens on its own (it came up, it crashed, it is
+ * about to be stopped, it was stopped) is a line under the panels.
+ *
+ * Who is on comes from the game's own log, tailed every few seconds: one line
+ * when a player joins and one when they leave. The log is rewritten each time
+ * the game starts, so whatever it says is this run's truth, and after a restart
+ * of the bot it is read again from the top.
+ *
+ * Idle time counts from the Start, from the last player leaving, or from the
+ * last Keep Up, whichever is latest. The warning goes to whoever pressed Start,
+ * Keep Up or Get password during this run: the log knows game names, not
+ * Discord people, and those are the people who were here for it.
+ *
+ * Starting, stopping and asking after a game all go through
+ * /usr/local/bin/gameserver, never systemctl directly, so his reach over
+ * Leviathan can later be cut down to that one script.
+ */
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ChannelType, PermissionFlagsBits,
+} = require('discord.js');
+const { guildIds, hasFeature, getGuildConfig, updateGuildConfig } = require('../config/guilds');
+const { jsonFile } = require('../storage/jsonFile');
+const { isAdmin } = require('../utils/permissions');
+const { notifyOwner } = require('../utils/errorNotify');
+
+const PREFIX = 'gs:';
+const SCRIPT = process.env.GAMESERVER_SCRIPT || '/usr/local/bin/gameserver';
+const TICK_MS = 15_000;
+/** Up this long, and running, before it counts as online: the process is up well before the world is. */
+const SETTLE_MS = 45_000;
+const HOUR = 60 * 60 * 1000;
+const COLOUR = { off: 0x4a4a4a, starting: 0xd9a441, online: 0x3fbf6f, stopping: 0x8a6a2c, failed: 0xc0392b };
+
+const store = jsonFile(path.join(__dirname, '../../data/game-servers.json'), { empty: () => ({ guilds: {} }) });
+
+let client = null;
+/** In memory only: where each game's log was read up to, and whether a script call is running. */
+const live = new Map();
+
+// ---------------------------------------------------------------------------
+// Config and stored state
+// ---------------------------------------------------------------------------
+
+const configOf = (guildId) => (hasFeature(guildId, 'gameServers') ? getGuildConfig(guildId)?.gameServers : null);
+const gameOf = (guildId, key) => configOf(guildId)?.games.find((g) => g.key === key) || null;
+
+function blank() {
+  return {
+    want: 'off', status: 'off', messageId: null, startedBy: null, startedAt: null, upAt: null,
+    idleSince: null, keepUpAt: null, players: {}, crew: [], warnedAt: null, warnMessageId: null,
+    restarts: 0, failure: null, lastPlayer: null,
+  };
+}
+
+function stateOf(guildId, key) {
+  const g = store.read().guilds?.[guildId];
+  return { ...blank(), ...(g?.games?.[key] || {}) };
+}
+
+/** Change one game's stored state. `change` gets the state and must not await. */
+function edit(guildId, key, change) {
+  return store.update((db) => {
+    db.guilds = db.guilds || {};
+    const g = (db.guilds[guildId] = db.guilds[guildId] || { games: {} });
+    g.games = g.games || {};
+    const st = (g.games[key] = { ...blank(), ...(g.games[key] || {}) });
+    return change(st);
+  });
+}
+
+function liveOf(guildId, key) {
+  const id = `${guildId}:${key}`;
+  if (!live.has(id)) live.set(id, { pos: null, ino: null, rest: '', busy: false, inactiveTicks: 0, activeSince: null });
+  return live.get(id);
+}
+
+// ---------------------------------------------------------------------------
+// Leviathan: the script, memory, the log
+// ---------------------------------------------------------------------------
+
+function script(args, timeout = 15 * 60_000) {
+  return new Promise((resolve, reject) => {
+    execFile(SCRIPT, args, { timeout }, (err, stdout, stderr) => {
+      if (err) reject(new Error((stderr || err.message).trim().split('\n').pop()));
+      else resolve(String(stdout));
+    });
+  });
+}
+
+/** The unit's state, as the script reports it: ActiveState, SubState, Result, NRestarts. */
+async function unitStatus(key) {
+  const out = await script([key, 'status'], 20_000);
+  const kv = Object.fromEntries(out.split('\n').filter((l) => l.includes('=')).map((l) => {
+    const i = l.indexOf('=');
+    return [l.slice(0, i), l.slice(i + 1)];
+  }));
+  return {
+    active: kv.ActiveState || 'unknown',
+    sub: kv.SubState || '',
+    result: kv.Result || '',
+    restarts: Number(kv.NRestarts) || 0,
+  };
+}
+
+function freeMb() {
+  try {
+    const m = /MemAvailable:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf8'));
+    return m ? Math.round(Number(m[1]) / 1024) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The biggest memory users, for saying why there is no room. */
+function hogs() {
+  return new Promise((resolve) => {
+    execFile('ps', ['-eo', 'rss=,comm=', '--sort=-rss'], { timeout: 5000 }, (err, stdout) => {
+      if (err) return resolve('');
+      resolve(String(stdout).trim().split('\n').slice(0, 3)
+        .map((l) => l.trim().split(/\s+/))
+        .map(([rss, name]) => `${name} (${(Number(rss) / 1048576).toFixed(1)} GB)`)
+        .join(', '));
+    });
+  });
+}
+
+/** Passwords never leave in a log line: the game writes the world password into its join lines. */
+function scrub(line) {
+  return String(line)
+    .replace(/([?&]p=)[^?&\s]*/gi, '$1[hidden]')
+    .replace(/(password\s*[=:]\s*)\S+/gi, '$1[hidden]');
+}
+
+/**
+ * When a log line was written, from Unreal's stamp at its start
+ * ([2026.12.03-20.56.28:444], in UTC), or now when it has none. Reading the
+ * log again from the top after a restart of the bot must not restart anyone's
+ * Idle time, so a leave counts from when it happened, not when it was read.
+ */
+function stampOf(line) {
+  const m = /^\[(\d{4})\.(\d{2})\.(\d{2})-(\d{2})\.(\d{2})\.(\d{2})/.exec(line);
+  if (!m) return Date.now();
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  return Number.isFinite(t) && t <= Date.now() ? t : Date.now();
+}
+
+function readPassword(game) {
+  if (!game.passwordFile) return null;
+  try {
+    const text = fs.readFileSync(game.passwordFile, 'utf8');
+    const m = new RegExp(`^\\s*${game.passwordKey}\\s*=\\s*(.*)$`, 'm').exec(text);
+    return m ? m[1].trim().replace(/^"(.*)"$/, '$1') : null;
+  } catch {
+    return null;
+  }
+}
+
+function logTail(game, lines = 15) {
+  try {
+    const text = fs.readFileSync(game.log, 'utf8');
+    return text.trimEnd().split('\n').slice(-lines).map(scrub).join('\n');
+  } catch (err) {
+    return `(could not read the log: ${err.message})`;
+  }
+}
+
+/**
+ * Read what the log has gained since last time, and apply joins and leaves.
+ * A new file (the game rewrites it each start) is read from the top, and so is
+ * the first read after the bot starts, so the player list is rebuilt either way.
+ */
+function readLog(guildId, game) {
+  const lv = liveOf(guildId, game.key);
+  let stat;
+  try {
+    stat = fs.statSync(game.log);
+  } catch {
+    return;
+  }
+  if (lv.ino !== stat.ino || lv.pos === null || stat.size < lv.pos) {
+    const fresh = lv.ino !== null && lv.ino !== stat.ino;
+    lv.ino = stat.ino;
+    lv.pos = 0;
+    lv.rest = '';
+    // Read from the top, so the player list is rebuilt from what the log says.
+    // A new file is a new run of the game: nobody carried over from the old one.
+    edit(guildId, game.key, (st) => {
+      const had = Object.keys(st.players).length;
+      st.players = {};
+      if (had && fresh) st.idleSince = Date.now();
+    });
+  }
+  if (stat.size === lv.pos) return;
+
+  let chunk;
+  try {
+    const fd = fs.openSync(game.log, 'r');
+    const buf = Buffer.alloc(Math.min(stat.size - lv.pos, 8 * 1024 * 1024));
+    const n = fs.readSync(fd, buf, 0, buf.length, lv.pos);
+    fs.closeSync(fd);
+    lv.pos += n;
+    chunk = lv.rest + buf.slice(0, n).toString('utf8');
+  } catch (err) {
+    console.warn(`[GameServers] Could not read ${game.log}: ${err.message}`);
+    return;
+  }
+  const lines = chunk.split('\n');
+  lv.rest = lines.pop();
+
+  const joined = game.joined ? new RegExp(game.joined) : null;
+  const left = game.left ? new RegExp(game.left) : null;
+  for (const line of lines) {
+    const j = joined?.exec(line);
+    if (j) {
+      edit(guildId, game.key, (st) => {
+        st.players[j[1]] = j[2] || j[1];
+        st.idleSince = null;
+        st.lastPlayer = { name: j[2] || j[1], at: stampOf(line) };
+      });
+      dropWarning(guildId, game.key).catch(() => {});
+      continue;
+    }
+    const l = left?.exec(line);
+    if (l) {
+      edit(guildId, game.key, (st) => {
+        delete st.players[l[1]];
+        const at = stampOf(line);
+        st.lastPlayer = { name: l[2] || l[1], at };
+        if (Object.keys(st.players).length === 0) st.idleSince = Math.max(at, st.upAt || 0);
+      });
+    }
+  }
+  // Empty, with no Idle time running (the list was just rebuilt, say): it starts now.
+  edit(guildId, game.key, (st) => {
+    if (st.status === 'online' && !Object.keys(st.players).length && !st.idleSince) st.idleSince = Date.now();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The channel and the panels
+// ---------------------------------------------------------------------------
+
+async function channelFor(guildId) {
+  const cfg = configOf(guildId);
+  if (!cfg || !client) return null;
+  if (cfg.channel) {
+    const ch = await client.channels.fetch(cfg.channel).catch(() => null);
+    if (ch?.isTextBased?.()) return ch;
+  }
+  // No channel yet, or it was deleted: make it. Everyone reads, only he writes.
+  const guild = await client.guilds.fetch(guildId).catch(() => null);
+  if (!guild) return null;
+  const ch = await guild.channels.create({
+    name: cfg.channelName,
+    type: ChannelType.GuildText,
+    topic: 'Start a game server here. It stops by itself after a couple of days with nobody on.',
+    permissionOverwrites: [
+      {
+        id: guild.roles.everyone.id,
+        deny: [PermissionFlagsBits.SendMessages, PermissionFlagsBits.AddReactions,
+          PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.CreatePrivateThreads],
+      },
+      {
+        id: client.user.id,
+        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ManageMessages],
+      },
+    ],
+    reason: 'Game Server panels',
+  });
+  updateGuildConfig(guildId, { gameServers: { channel: ch.id } });
+  console.log(`[GameServers] Made #${ch.name} in ${guild.name}.`);
+  return ch;
+}
+
+const ts = (ms) => `<t:${Math.floor(ms / 1000)}:R>`;
+
+function idleBase(st) {
+  return Math.max(st.idleSince || 0, st.keepUpAt || 0) || null;
+}
+
+function stopDue(game, st) {
+  const base = idleBase(st);
+  return base ? base + game.idleHours * HOUR : null;
+}
+
+function buildPanel(guildId, game) {
+  const st = stateOf(guildId, game.key);
+  const names = Object.values(st.players);
+  const lines = [];
+  switch (st.status) {
+    case 'starting':
+      lines.push(`🟡 **Starting**${st.startedBy ? `, asked for by <@${st.startedBy}>` : ''}. It updates itself first, so give it a few minutes.`);
+      break;
+    case 'online':
+      lines.push(`🟢 **Online** since ${ts(st.upAt || Date.now())}.`);
+      if (names.length) lines.push(`**On now (${names.length}):** ${names.map((n) => n.replace(/[*_`~|]/g, '')).join(', ')}`);
+      else {
+        const due = stopDue(game, st);
+        lines.push(`Nobody on.${due ? ` Stops by itself ${ts(due)} unless someone joins.` : ''}`);
+      }
+      break;
+    case 'stopping':
+      lines.push('🟠 **Stopping.** Waiting for the world to save first.');
+      break;
+    case 'failed':
+      lines.push(`🔴 **Not running: ${st.failure || 'something went wrong'}.** Press Start to try again.`);
+      break;
+    default:
+      lines.push('⚫ **Off.** Press Start and it will be up in a few minutes.');
+  }
+  if (st.lastPlayer && !names.length) {
+    lines.push(`Last seen: ${st.lastPlayer.name.replace(/[*_`~|]/g, '')}, ${ts(st.lastPlayer.at)}.`);
+  }
+  if (game.howToJoin) lines.push('', `**How to join:** ${game.howToJoin}`);
+  lines.push('', `It stops after ${game.idleHours} hours with nobody on. Only a Creator can stop it sooner, and only when it is empty.`);
+
+  const embed = new EmbedBuilder()
+    .setColor(COLOUR[st.status] ?? game.colour)
+    .setTitle(game.name)
+    .setDescription(lines.join('\n'));
+
+  const up = st.status === 'online' || st.status === 'starting';
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`${PREFIX}start:${game.key}`).setLabel('Start').setEmoji('▶️')
+      .setStyle(ButtonStyle.Success).setDisabled(up || st.status === 'stopping'),
+    new ButtonBuilder().setCustomId(`${PREFIX}keep:${game.key}`).setLabel('Keep Up').setEmoji('⏳')
+      .setStyle(ButtonStyle.Primary).setDisabled(st.status !== 'online'),
+    new ButtonBuilder().setCustomId(`${PREFIX}pw:${game.key}`).setLabel('Get password').setEmoji('🔑')
+      .setStyle(ButtonStyle.Secondary).setDisabled(!game.passwordFile),
+    new ButtonBuilder().setCustomId(`${PREFIX}stop:${game.key}`).setLabel('Stop').setEmoji('⏹️')
+      .setStyle(ButtonStyle.Danger).setDisabled(st.status !== 'online' || names.length > 0),
+  );
+  return { embeds: [embed], components: [row] };
+}
+
+const lastDrawn = new Map();
+
+async function drawPanel(guildId, game) {
+  const ch = await channelFor(guildId);
+  if (!ch) return;
+  const payload = buildPanel(guildId, game);
+  const key = JSON.stringify([payload.embeds[0].toJSON(), payload.components[0].toJSON()]);
+  const id = `${guildId}:${game.key}`;
+  const st = stateOf(guildId, game.key);
+  if (st.messageId) {
+    if (lastDrawn.get(id) === key) return;
+    const msg = await ch.messages.fetch(st.messageId).catch(() => null);
+    if (msg) {
+      await msg.edit(payload);
+      lastDrawn.set(id, key);
+      return;
+    }
+  }
+  const msg = await ch.send(payload);
+  edit(guildId, game.key, (s) => { s.messageId = msg.id; });
+  lastDrawn.set(id, key);
+}
+
+async function say(guildId, content, { ping = [], components = [] } = {}) {
+  const ch = await channelFor(guildId);
+  if (!ch) return null;
+  return ch.send({ content, components, allowedMentions: { users: ping } }).catch((err) => {
+    console.warn(`[GameServers] Could not post: ${err.message}`);
+    return null;
+  });
+}
+
+async function dropWarning(guildId, key) {
+  const st = stateOf(guildId, key);
+  if (!st.warnMessageId) return;
+  edit(guildId, key, (s) => { s.warnMessageId = null; s.warnedAt = null; });
+  const ch = await channelFor(guildId);
+  const msg = ch && await ch.messages.fetch(st.warnMessageId).catch(() => null);
+  if (msg) await msg.delete().catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Start, Keep Up, Stop
+// ---------------------------------------------------------------------------
+
+/**
+ * Start a game. Returns what to tell the person who asked, and throws with a
+ * plain reason when it cannot.
+ */
+async function start(guildId, key, userId) {
+  const game = gameOf(guildId, key);
+  if (!game) throw new Error(`there is no game server called "${key}" here`);
+  const lv = liveOf(guildId, key);
+  if (lv.busy) throw new Error(`${game.name} is already being started or stopped`);
+  const st = stateOf(guildId, key);
+  if (st.status === 'online') return `${game.name} is already up.`;
+  if (st.status === 'starting') return `${game.name} is already starting.`;
+  if (st.status === 'stopping') throw new Error(`${game.name} is in the middle of stopping. Try again in a few minutes`);
+
+  const free = freeMb();
+  if (free !== null && free < game.minFreeMb) {
+    const who = await hogs();
+    throw new Error(`Leviathan only has ${(free / 1024).toFixed(1)} GB free and ${game.name} needs about ${(game.minFreeMb / 1024).toFixed(1)} GB`
+      + (who ? `. The biggest users right now: ${who}` : '') + '. A Creator can free some up from the dashboard');
+  }
+
+  lv.busy = true;
+  try {
+    const before = await unitStatus(key).catch(() => ({ restarts: 0 }));
+    await script([key, 'start'], 60_000);
+    const now = Date.now();
+    edit(guildId, key, (s) => {
+      Object.assign(s, {
+        want: 'up', status: 'starting', startedBy: userId || null, startedAt: now, upAt: null,
+        idleSince: null, keepUpAt: null, players: {}, crew: userId ? [userId] : [], warnedAt: null,
+        warnMessageId: null, restarts: before.restarts || 0, failure: null,
+      });
+    });
+    lv.activeSince = null;
+    lv.pos = null;
+  } finally {
+    lv.busy = false;
+  }
+  await drawPanel(guildId, game).catch(() => {});
+  return `Starting ${game.name}. It updates itself first, so it takes a few minutes. I will ping you here when it is up.`;
+}
+
+function addCrew(guildId, key, userId) {
+  if (!userId) return;
+  edit(guildId, key, (s) => { if (!s.crew.includes(userId)) s.crew.push(userId); });
+}
+
+async function stop(guildId, game, why) {
+  const lv = liveOf(guildId, game.key);
+  if (lv.busy) return;
+  lv.busy = true;
+  edit(guildId, game.key, (s) => { s.status = 'stopping'; s.want = 'off'; });
+  await drawPanel(guildId, game).catch(() => {});
+  try {
+    await script([game.key, 'stop']);
+    edit(guildId, game.key, (s) => {
+      Object.assign(s, { status: 'off', players: {}, idleSince: null, keepUpAt: null, upAt: null, warnedAt: null });
+    });
+    await dropWarning(guildId, game.key);
+    await say(guildId, `⏹️ **${game.name}** stopped: ${why}. Press Start on its panel to bring it back.`);
+  } catch (err) {
+    edit(guildId, game.key, (s) => { s.status = 'failed'; s.failure = 'it would not stop'; });
+    notifyOwner(`⚠️ ${game.name} would not stop: ${err.message}`);
+  } finally {
+    lv.busy = false;
+    await drawPanel(guildId, game).catch(() => {});
+  }
+}
+
+async function fail(guildId, game, reason) {
+  edit(guildId, game.key, (s) => { s.status = 'failed'; s.want = 'off'; s.failure = reason; s.players = {}; });
+  await dropWarning(guildId, game.key);
+  await say(guildId, `🔴 **${game.name}** is down: ${reason}. I have told Billy. Press Start to try again.`);
+  notifyOwner(`🔴 ${game.name} is down: ${reason}.\nLast lines of its log:\n\`\`\`\n${logTail(game).slice(-1700)}\n\`\`\``);
+  await drawPanel(guildId, game).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// The tick: what the unit is doing, who is on, and when to warn and stop
+// ---------------------------------------------------------------------------
+
+async function tick(guildId, game) {
+  const lv = liveOf(guildId, game.key);
+  if (lv.busy) return;
+  let unit;
+  try {
+    unit = await unitStatus(game.key);
+  } catch (err) {
+    console.warn(`[GameServers] Could not ask after ${game.key}: ${err.message}`);
+    return;
+  }
+  const now = Date.now();
+  const running = unit.active === 'active' && unit.sub === 'running';
+  if (running) lv.activeSince = lv.activeSince || now;
+  else lv.activeSince = null;
+  lv.inactiveTicks = unit.active === 'inactive' ? lv.inactiveTicks + 1 : 0;
+
+  let st = stateOf(guildId, game.key);
+
+  if (running || st.status === 'online') readLog(guildId, game);
+
+  switch (st.status) {
+    case 'starting':
+      if (running && now - lv.activeSince >= SETTLE_MS) {
+        edit(guildId, game.key, (s) => {
+          s.status = 'online';
+          s.upAt = now;
+          // Kept when it is coming back after a restart of Leviathan: its Idle time carries on.
+          if (!Object.keys(s.players).length) s.idleSince = s.idleSince || now;
+        });
+        await say(guildId, `🟢 **${game.name}** is up.`
+          + (st.startedBy ? ` <@${st.startedBy}>, it's ready.` : ''), { ping: st.startedBy ? [st.startedBy] : [] });
+      } else if (unit.active === 'failed') {
+        await fail(guildId, game, 'it failed while starting');
+      } else if (now - st.startedAt > game.startMinutes * 60_000) {
+        await fail(guildId, game, `it was not up ${game.startMinutes} minutes after Start`);
+      }
+      break;
+
+    case 'online':
+      if (unit.active === 'failed') {
+        await fail(guildId, game, 'it crashed again, so I have left it off');
+        break;
+      }
+      if (unit.restarts > st.restarts) {
+        edit(guildId, game.key, (s) => { s.restarts = unit.restarts; s.players = {}; s.idleSince = now; });
+        await say(guildId, `⚠️ **${game.name}** crashed. It is restarting by itself, so give it a minute.`);
+      }
+      if (lv.inactiveTicks >= 2) {
+        // Stopped, but not by him: by hand on Leviathan.
+        edit(guildId, game.key, (s) => { Object.assign(s, { status: 'off', want: 'off', players: {}, upAt: null }); });
+        await dropWarning(guildId, game.key);
+        break;
+      }
+      st = stateOf(guildId, game.key);
+      if (Object.keys(st.players).length === 0) {
+        const due = stopDue(game, st);
+        if (due && now >= due) {
+          await stop(guildId, game, `nobody has been on for ${game.idleHours} hours`);
+          return;
+        }
+        if (due && !st.warnedAt && now >= due - game.warnHours * HOUR) await warn(guildId, game, st, due);
+      }
+      break;
+
+    default:
+      // Off, failed or stopping: if it is running anyway, someone started it by
+      // hand, so it is looked after like any other run.
+      if (running && st.status !== 'stopping' && now - lv.activeSince >= SETTLE_MS) {
+        edit(guildId, game.key, (s) => {
+          Object.assign(s, { want: 'up', status: 'online', startedBy: null, startedAt: now, upAt: now,
+            idleSince: now, keepUpAt: null, players: {}, crew: [], failure: null, restarts: unit.restarts });
+        });
+        liveOf(guildId, game.key).pos = null;
+      }
+  }
+  await drawPanel(guildId, game).catch((err) => console.warn(`[GameServers] Could not draw ${game.key}: ${err.message}`));
+}
+
+async function warn(guildId, game, st, due) {
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`${PREFIX}keep:${game.key}`).setLabel('Keep Up').setEmoji('⏳').setStyle(ButtonStyle.Primary),
+  );
+  const ping = st.crew.slice(0, 20);
+  const msg = await say(guildId,
+    `⏳ **${game.name}** stops ${ts(due)}: nobody has been on since ${ts(idleBase(st))}. `
+    + 'Join it, or press Keep Up to give it another '
+    + `${game.idleHours} hours.${ping.length ? ` ${ping.map((id) => `<@${id}>`).join(' ')}` : ''}`,
+    { ping, components: [row] });
+  edit(guildId, game.key, (s) => { s.warnedAt = Date.now(); s.warnMessageId = msg?.id || null; });
+}
+
+/** On boot: anything that was up before Leviathan or the bot went down comes back up. */
+async function restore(guildId, game) {
+  const st = stateOf(guildId, game.key);
+  if (st.want !== 'up') return;
+  const unit = await unitStatus(game.key).catch(() => null);
+  if (!unit || unit.active === 'active' || unit.active === 'activating') return;
+  console.log(`[GameServers] ${game.key} was up before the restart; starting it again.`);
+  // Its Idle time carries on: idleSince and keepUpAt are left as they were.
+  const keep = { idleSince: st.idleSince, keepUpAt: st.keepUpAt, crew: st.crew, startedBy: st.startedBy };
+  edit(guildId, game.key, (s) => { s.status = 'off'; });
+  try {
+    await start(guildId, game.key, st.startedBy);
+    edit(guildId, game.key, (s) => { Object.assign(s, keep); });
+  } catch (err) {
+    await fail(guildId, game, `it could not come back after Leviathan restarted (${err.message})`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------
+
+const isGameServerButton = (interaction) =>
+  typeof interaction.customId === 'string' && interaction.customId.startsWith(PREFIX);
+
+async function handleButton(interaction) {
+  const [, action, key] = interaction.customId.split(':');
+  const guildId = interaction.guild?.id;
+  const game = guildId && gameOf(guildId, key);
+  if (!game) {
+    await interaction.reply({ content: 'That button is not wired to anything any more.', ephemeral: true });
+    return;
+  }
+  const userId = interaction.user.id;
+
+  if (action === 'start') {
+    await interaction.deferReply({ ephemeral: true });
+    try {
+      await interaction.editReply(await start(guildId, key, userId));
+    } catch (err) {
+      await interaction.editReply(`Could not start ${game.name}: ${err.message}.`);
+    }
+    return;
+  }
+
+  if (action === 'keep') {
+    const st = stateOf(guildId, key);
+    if (st.status !== 'online') {
+      await interaction.reply({ content: `${game.name} is not up, so there is nothing to keep up.`, ephemeral: true });
+      return;
+    }
+    addCrew(guildId, key, userId);
+    if (Object.keys(st.players).length) {
+      await interaction.reply({ content: 'People are on it right now, so it is not going anywhere.', ephemeral: true });
+      return;
+    }
+    edit(guildId, key, (s) => { s.keepUpAt = Date.now(); });
+    await dropWarning(guildId, key);
+    await drawPanel(guildId, game).catch(() => {});
+    await interaction.reply({ content: `Done. ${game.name} stays up for another ${game.idleHours} hours unless someone plays.`, ephemeral: true });
+    return;
+  }
+
+  if (action === 'pw') {
+    const pw = readPassword(game);
+    addCrew(guildId, key, userId);
+    await interaction.reply({
+      content: pw ? `The ${game.name} password is ||${pw}||. Keep it in the group.` : `${game.name} has no password.`,
+      ephemeral: true,
+    });
+    return;
+  }
+
+  if (action === 'stop') {
+    if (!isAdmin(interaction.member)) {
+      await interaction.reply({ content: `Only a Creator can stop ${game.name}. Otherwise it stops by itself after ${game.idleHours} hours with nobody on.`, ephemeral: true });
+      return;
+    }
+    const st = stateOf(guildId, key);
+    if (st.status !== 'online') {
+      await interaction.reply({ content: `${game.name} is not up.`, ephemeral: true });
+      return;
+    }
+    if (Object.keys(st.players).length) {
+      await interaction.reply({ content: `People are on ${game.name} right now, so it stays up.`, ephemeral: true });
+      return;
+    }
+    await interaction.reply({ content: `Stopping ${game.name} once the world has saved. That can take up to 8 minutes.`, ephemeral: true });
+    await stop(guildId, game, `<@${userId}> stopped it`);
+    return;
+  }
+
+  await interaction.reply({ content: 'That button is not wired to anything any more.', ephemeral: true });
+}
+
+// ---------------------------------------------------------------------------
+// From chat: [ACTION:gameserver:key]
+// ---------------------------------------------------------------------------
+
+async function startFromChat(guildId, key, requester) {
+  const game = gameOf(guildId, String(key).trim().toLowerCase());
+  if (!game) {
+    const have = (configOf(guildId)?.games || []).map((g) => g.key).join(', ');
+    throw new Error(`there is no game server called "${key}" here${have ? ` (there is ${have})` : ''}`);
+  }
+  return start(guildId, game.key, requester?.id || null);
+}
+
+/** What he can Start here, for his powers block. */
+function gameKeys(guildId) {
+  return (configOf(guildId)?.games || []).map((g) => g.key);
+}
+
+// ---------------------------------------------------------------------------
+
+function startGameServers(discordClient) {
+  client = discordClient;
+  const guilds = guildIds().filter((id) => configOf(id)?.games.length);
+  if (!guilds.length) return;
+
+  (async () => {
+    for (const guildId of guilds) {
+      for (const game of configOf(guildId).games) {
+        try {
+          await restore(guildId, game);
+          await drawPanel(guildId, game);
+        } catch (err) {
+          console.error(`[GameServers] Could not set up ${game.key}: ${err?.message || err}`);
+        }
+      }
+    }
+  })();
+
+  let ticking = false;
+  setInterval(async () => {
+    if (ticking) return;
+    ticking = true;
+    try {
+      for (const guildId of guilds) {
+        for (const game of configOf(guildId)?.games || []) {
+          await tick(guildId, game).catch((err) => console.error(`[GameServers] ${game.key}: ${err?.message || err}`));
+        }
+      }
+    } finally {
+      ticking = false;
+    }
+  }, TICK_MS).unref();
+}
+
+module.exports = {
+  startGameServers, isGameServerButton, handleButton, startFromChat, gameKeys,
+  // for tests
+  scrub, buildPanel, stopDue, tick, restore, stateOf,
+};

@@ -45,6 +45,7 @@ const TAG_LINES = {
   ruling:     '  [ACTION:ruling:the question|your verdict] — Rule on an argument; it goes in the Ledger and stands',
   bet:        '  [ACTION:bet:userId|what they bet|stakes|settle by] — Put the asker\'s bet to someone ("anyone" for the room)',
   quote:      '  [ACTION:quote:why it is worth keeping] — Keep the message the asker replied to in the Ledger, word for word',
+  gameserver: '  [ACTION:gameserver:name]                — Start a game server on Leviathan for people to play on ({games})',
 };
 
 /**
@@ -71,7 +72,9 @@ function actionDocsFor(guildConfig) {
     // written down, and saying "staff see it" would be the one word too far.
     name === 'flag' && !askable
       ? '  [ACTION:flag:userId:reason]             — Put it on the record that someone tried to manipulate you'
-      : TAG_LINES[name]
+      : name === 'gameserver'
+        ? TAG_LINES[name].replace('{games}', require('../services/gameServers').gameKeys(guildConfig?.id).join(', ') || 'none set up')
+        : TAG_LINES[name]
   ));
 
   const sections = [];
@@ -128,6 +131,12 @@ visits. Nobody is punished by a note, so you never need to hold back on those.`.
     their own. Titling SOMEONE ELSE is open to ${an(rung)} and above; asked by
     anyone below that, it becomes a request ${an(approver)} has to approve, so
     say you have asked rather than that it is done.`);
+  }
+  if (can('gameserver')) {
+    consequences.push(`  * GAME SERVERS. You can only START one, and only when someone asks to play.
+    It takes a few minutes to come up and pings them when it is ready. You cannot
+    stop one: it stops by itself after a couple of days with nobody on, and a
+    Creator can stop it sooner from its panel.`);
   }
   if (can('event')) {
     consequences.push(`  * EVENTS. "when" is a time with its UTC offset, like 2026-12-11T13:00-08:00.

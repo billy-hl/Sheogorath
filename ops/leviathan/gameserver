@@ -1,0 +1,64 @@
+#!/bin/bash
+# gameserver <game> start|stop|status
+#
+# The one way Sheogorath starts, stops and asks after a Game Server on
+# Leviathan (docs/adr/0001-game-servers-via-one-script.md). Install as
+# /usr/local/bin/gameserver, owned by root, mode 755.
+#
+#   start   reset any crash count and start the unit without waiting for it
+#           (its SteamCMD update runs first and can take minutes)
+#   stop    wait for the world to save, then stop. A plain SIGTERM does not
+#           save a Dragonwilds world, so this waits for the next autosave
+#           (they come every 5-7 minutes) and stops anyway after save_wait
+#   status  the unit's state as key=value lines; needs no root
+set -uo pipefail
+
+game="${1:-}"
+action="${2:-}"
+
+case "$game" in
+  dragonwilds)
+    unit=dragonwilds.service
+    save_re='Save completed SUCCESSFULLY'
+    save_wait=480
+    ;;
+  *)
+    echo "unknown game: ${game:-<none>}" >&2
+    exit 2
+    ;;
+esac
+
+if [ "$action" = status ]; then
+  exec systemctl show "$unit" -p ActiveState,SubState,Result,NRestarts
+fi
+
+case "$action" in
+  start|stop) ;;
+  *) echo "usage: gameserver <game> start|stop|status" >&2; exit 2 ;;
+esac
+
+# start and stop need root: re-run under sudo, without ever prompting.
+[ "$(id -u)" -eq 0 ] || exec sudo -n "$0" "$@"
+
+case "$action" in
+  start)
+    systemctl reset-failed "$unit" 2>/dev/null || true
+    systemctl start --no-block "$unit"
+    echo "starting $unit"
+    ;;
+  stop)
+    if systemctl is-active --quiet "$unit"; then
+      # Follow the journal from now, and stop following it the moment the save
+      # line turns up (or the wait runs out), rather than when it next writes.
+      coproc JOURNAL { exec journalctl -u "$unit" -f -n 0 -o cat; }
+      if timeout "$save_wait" grep -m1 -q -- "$save_re" <&"${JOURNAL[0]}"; then
+        echo "world saved"
+      else
+        echo "no save seen in ${save_wait}s; stopping anyway"
+      fi
+      kill "$JOURNAL_PID" 2>/dev/null || true
+      systemctl stop "$unit"
+    fi
+    echo "stopped $unit"
+    ;;
+esac

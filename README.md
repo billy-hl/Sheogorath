@@ -428,6 +428,20 @@ what he offers people is what the gate will actually let him deliver:
 `/sheo status` shows the resulting list for the guild it is run in, including
 what has been withheld.
 
+## Game Servers
+
+The games hosted on Leviathan (Dragonwilds, for now) are started from Discord instead of running all the time. Sheogorath keeps one panel per Game Server in `#game-servers`, a channel he makes himself the first time, which everyone can read and only he can write in. Each panel shows whether the game is off, starting, online or failed, who is on, and when its Idle Stop is due.
+
+- **Start**: anyone. The game updates itself through SteamCMD first, so it takes a few minutes, and whoever pressed it is pinged when it is up. Anyone can also just ask Sheogorath for it in chat. He refuses if Leviathan is short on memory and says what is using it.
+- **Idle Stop**: once nobody has been on for 48 hours (`idleHours`), counted from the Start, the last player leaving, or the last Keep Up, he stops it. Six hours before (`warnHours`), he posts a warning that pings whoever pressed Start, Keep Up or Get password during that run.
+- **Keep Up**: anyone. It resets the Idle time.
+- **Get password**: anyone. It answers privately.
+- **Stop**: Creators only, and only when nobody is on.
+
+A crash gets one automatic restart and a line in the channel. A second crash within the hour leaves it off, and Billy gets a DM with the end of its log, with the password scrubbed out. If Leviathan restarts, whatever was up comes back up and its Idle time carries on.
+
+Who is on comes from the game's own log (`joined` and `left` regexes in config). Starting and stopping go through `/usr/local/bin/gameserver` only, and stopping waits for the world to save first. See `ops/leviathan/README.md` for the one-time setup on Leviathan, and `docs/adr/0001-game-servers-via-one-script.md` for why it works this way. State lives in `data/game-servers.json`.
+
 ## Configuration
 
 ### Credentials — `.env`

@@ -57,6 +57,7 @@ const { scheduleUfcResults } = require('./services/ufcResults');
 const { scheduleUfcReminders } = require('./services/ufcReminders');
 const { scheduleEvents } = require('./services/events');
 const { scheduleLedger, isLedgerButton, handleButton: handleLedgerButton } = require('./services/ledger');
+const { startGameServers, isGameServerButton, handleButton: handleGameServerButton } = require('./services/gameServers');
 const { onVoiceStateUpdate: onVoiceRoomUpdate, sweepOrphans } = require('./services/voicerooms');
 const { onVoiceStateUpdate: onVoiceLogUpdate, startVoiceLog } = require('./services/voiceLog');
 const { onMessage: countActivity, onPresence: onActivityPresence, startActivity, flushAll: flushActivity } = require('./services/activity');
@@ -331,6 +332,13 @@ client.once(Events.ClientReady, async () => {
     scheduleLedger(client);
   } catch (err) {
     console.error('[Ledger] Failed to schedule:', err?.message || err);
+  }
+
+  // Game Servers on Leviathan: their panels, and the Idle Stop.
+  try {
+    startGameServers(client);
+  } catch (err) {
+    console.error('[GameServers] Failed to start:', err?.message || err);
   }
 
   // Announce the house streamers going live. Isolated like the rest — Twitch
@@ -697,6 +705,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
       // The Ledger's bet cards: open to everyone, with the rules in the service.
       if (isLedgerButton(interaction)) {
         await handleLedgerButton(interaction);
+        return;
+      }
+
+      // The Game Server panels: Start, Keep Up and Get password are open to
+      // everyone; Stop checks for a Creator in the service.
+      if (isGameServerButton(interaction)) {
+        await handleGameServerButton(interaction);
         return;
       }
 

@@ -46,6 +46,7 @@ const PHRASING = {
   ruling: 'rule on arguments, and have the ruling kept in the Ledger',
   bet: "put people's bets to each other and keep the book on them",
   quote: 'keep quotes in the Ledger',
+  gameserver: 'start a game server on Leviathan when someone wants to play',
 };
 
 /**

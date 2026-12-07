@@ -473,6 +473,12 @@ async function runAction(action, ctx) {
       return already ? `found it already kept as ${quote.id}` : `kept <@${quote.authorId}>'s words as ${quote.id}`;
     }
 
+    case 'gameserver': {
+      const { startFromChat } = require('../services/gameServers');
+      const said = await startFromChat(guildId, action.key, requester);
+      return said.replace(/\.$/, '').replace(/^./, (c) => c.toLowerCase());
+    }
+
     case 'bet': {
       // Always the asker's bet, put to whoever they named. The card's button is
       // the other person's consent, so nothing here commits anybody but the asker.
@@ -535,6 +541,7 @@ function describeAction(action) {
       : `Put "${action.name}" on the calendar${action.when ? ` for ${action.when}` : ''}`;
     case 'ruling':    return `Rule on "${action.question}": ${action.verdict}`;
     case 'quote':     return 'Keep the message being replied to in the Ledger';
+    case 'gameserver': return `Start the ${action.key} game server`;
     case 'bet':       return `Put a bet to ${action.userId ? `<@${action.userId}>` : 'the room'}: ${action.terms}`;
     default:          return `${action.type} ${JSON.stringify(action)}`;
   }

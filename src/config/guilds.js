@@ -50,7 +50,45 @@ const FEATURES = [
   'drops',        // /drops, and Twitch and Kick drops posted for the games we play (needs a gameNews block)
   'voiceLog',     // who joined, left and moved between voice channels, and when; /vclog (staff)
   'activity',     // who has been chatting, playing and online, for him to answer from (services/activity.js)
+  'gameServers',  // the Game Server panels: Start on request, Idle Stop when nobody plays (needs a gameServers block)
 ];
+
+/**
+ * The Game Servers on Leviathan this guild can Start (services/gameServers.js).
+ * `channel` is filled in by the service when it makes the channel itself.
+ * Each game's `key` is what /usr/local/bin/gameserver knows it by.
+ */
+function normalizeGameServers(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const hours = (v, d) => (Number(v) > 0 ? Number(v) : d);
+  const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const games = (Array.isArray(raw.games) ? raw.games : [])
+    .filter((g) => g && /^[a-z0-9-]+$/.test(String(g.key || '')) && str(g.log))
+    .map((g) => ({
+      key: String(g.key),
+      name: str(g.name) || String(g.key),
+      // The game's own log, tailed for who joins and leaves.
+      log: str(g.log),
+      // Regexes over that log. Group 1 is the player's id, group 2 their name.
+      joined: str(g.joined),
+      left: str(g.left),
+      // Where the world password lives, and the key it sits under.
+      passwordFile: str(g.passwordFile),
+      passwordKey: str(g.passwordKey) || 'WorldPassword',
+      // One line on how to find it in the game, shown on its panel.
+      howToJoin: str(g.howToJoin),
+      idleHours: hours(g.idleHours, 48),
+      warnHours: hours(g.warnHours, 6),
+      minFreeMb: hours(g.minFreeMb, 2048),
+      startMinutes: hours(g.startMinutes, 20),
+      colour: Number.isInteger(g.colour) ? g.colour : 0xc0392b,
+    }));
+  return {
+    channel: SNOWFLAKE.test(String(raw.channel || '')) ? String(raw.channel) : null,
+    channelName: str(raw.channelName) || 'game-servers',
+    games,
+  };
+}
 
 let cache = null;
 
@@ -277,6 +315,8 @@ function normalizeGuild(id, raw) {
         collection: String(raw.playtest.siteFeedback.collection),
       } : null,
     } : null,
+    // Game Servers on Leviathan, Started from a panel and stopped when Idle.
+    gameServers: normalizeGameServers(raw.gameServers),
     // Twitch live announcements. Absent means the watcher skips this guild —
     // the credentials are global (one app, in .env) but who gets announced,
     // and where, is per-guild.

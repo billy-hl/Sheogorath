@@ -21,7 +21,8 @@
       "wardogsPlayers",
       "voiceLog",
       "activity",
-      "wow"
+      "wow",
+      "gameServers"
     ],
     "channels": {
       "musicPlayer": "1567275568523776242",
@@ -60,7 +61,8 @@
         "bet",
         "quote",
         "nudge",
-        "ban"
+        "ban",
+        "gameserver"
       ],
       "titles": {
         "admin": "Creator"
@@ -211,6 +213,26 @@
     "clips": {
       "channel": "1553966538632077402",
       "game": "Wardogs"
+    },
+    "gameServers": {
+      "channelName": "game-servers",
+      "games": [
+        {
+          "key": "dragonwilds",
+          "name": "RuneScape: Dragonwilds",
+          "log": "/home/allisteras/dragonwilds/RSDragonwilds/Saved/Logs/RSDragonwilds.log",
+          "joined": "Player ADDED to session \\[([0-9a-fA-F]+)\\]-\\[([^\\]]+)\\]",
+          "left": "Player Removed from session \\[([0-9a-fA-F]+)\\]-\\[([^\\]]+)\\]",
+          "passwordFile": "/home/allisteras/dragonwilds/RSDragonwilds/Saved/Config/LinuxServer/DedicatedServer.ini",
+          "passwordKey": "WorldPassword",
+          "howToJoin": "In Dragonwilds, find the server called **Wabbajack** in the dedicated server list, and press Get password below for the password.",
+          "idleHours": 48,
+          "warnHours": 6,
+          "minFreeMb": 3072,
+          "startMinutes": 20,
+          "colour": 12597547
+        }
+      ]
     }
   },
   "1547233037765578822": {

@@ -35,7 +35,7 @@ const { logAiAction, notifyStaff } = require('../utils/aiAudit');
 const { getGuildConfig } = require('../config/guilds');
 
 const ACTION_TYPES = 'timeout|warn|kick|ban|delete|flag|note|clearnotes|memory|'
-  + 'title|untitle|dm|nudge|say|react|pin|thread|poll|nick|channel|event|ruling|bet|quote';
+  + 'title|untitle|dm|nudge|say|react|pin|thread|poll|nick|channel|event|ruling|bet|quote|gameserver';
 
 /**
  * Pull action tags out of a reply and strip them from the visible text.
@@ -178,6 +178,13 @@ function parseActions(response) {
         if (!terms) break;
         const open = !who || /^(anyone|anybody|everyone|the room)$/i.test(who);
         actions.push({ type: 'bet', userId: open ? null : who, terms, stakes: stakes || null, settleBy: settleBy || null });
+        break;
+      }
+
+      case 'gameserver': {
+        // Which Game Server to Start, by its key.
+        const key = parts.join(':').trim().toLowerCase();
+        if (key) actions.push({ type: 'gameserver', key });
         break;
       }
 

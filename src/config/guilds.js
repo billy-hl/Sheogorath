@@ -269,6 +269,13 @@ function normalizeGuild(id, raw) {
       } : null,
       // The feedback form: see normalizeFeedback.
       feedback: normalizeFeedback(raw.playtest.feedback),
+      // The website's feedback form (services/siteFeedback.js): the channel each answer is posted to, and the
+      // Firestore collection the page adds answers to (its -test twin is watched too, marked [test]).
+      siteFeedback: raw.playtest.siteFeedback && SNOWFLAKE.test(String(raw.playtest.siteFeedback.channel || ''))
+        && /^[\w-]+$/.test(String(raw.playtest.siteFeedback.collection || '')) ? {
+        channel: String(raw.playtest.siteFeedback.channel),
+        collection: String(raw.playtest.siteFeedback.collection),
+      } : null,
     } : null,
     // Twitch live announcements. Absent means the watcher skips this guild —
     // the credentials are global (one app, in .env) but who gets announced,

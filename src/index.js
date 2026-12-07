@@ -65,6 +65,7 @@ const { heardFrom } = require('./services/nudges');
 // through process.exit, so this runs on a systemd restart too.
 process.on('exit', () => { try { flushActivity(); } catch {} });
 const { startWebServer } = require('./api/server');
+const { startSiteFeedback } = require('./services/siteFeedback');
 const { startMusicPanels, isPanelChannel, isPanelInteraction, handlePanelInteraction } = require('./music/panel');
 const { getGuildConfig, guildIds, hasFeature, channelId, aiOffLimits } = require('./config/guilds');
 const {
@@ -197,6 +198,13 @@ client.once(Events.ClientReady, async () => {
     startWebServer(client);
   } catch (err) {
     console.error('[Web] Failed to start the web server:', err?.message || err);
+  }
+
+  // The website's feedback form: each answer posted to the team's channel as it comes in. Off without its key.
+  try {
+    startSiteFeedback(client);
+  } catch (err) {
+    console.error('[SiteFeedback] Failed to start:', err?.message || err);
   }
 
   // Register per-guild rather than globally: propagation is instant, and the

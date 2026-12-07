@@ -199,6 +199,8 @@ For a game that isn't out yet: a post with the terms (keep it to the test group)
 
 **Feedback form** (`playtest.feedback`): `--feedback` posts a **Give feedback** button in `playtest.feedback.channel`. It opens the questions in `pages` as Discord forms, five to a form (Discord's limit), for anyone holding the role or one of `uncounted`. Each page's answers are posted in `answers`, a private channel, as soon as that page is sent, the later pages as replies to the first, and a `file` question's upload (the host's playstats.txt) is copied into the post, since Discord's link to an upload lapses. A question is `{id, label, type, options?, required?, description?, placeholder?}`, `type` being choice, multi, short, long or file; labels are cut to 45 characters and anything past Discord's limits is dropped, so round 2's changes are an edit to the config and a restart. If Discord ever refuses a form because of its upload question, that page is shown without it.
 
+**Website feedback form** (`playtest.siteFeedback` {channel, collection}): the game opens a questionnaire on billymcallister.dev/grimeandpunishment when a player quits, and the page adds each answer to that Firestore collection (in the pulseapps-13058 project), which nobody can read from the web. `services/siteFeedback.js` watches it with a Firebase service-account key (`config/firebase-key.json`, or the path in `FIREBASE_KEY`; it stays off without one) and posts each answer to `channel` the moment it lands, the `-test` collection's marked [test]. The newest posted is kept in `data/site-feedback.json`, so answers sent while the bot was down are posted when it's back.
+
 ### 🧼 Patch notes
 *Requires a `changelog` block.*
 

@@ -217,6 +217,7 @@
     "gameServers": {
       "channelName": "game-servers",
       "roleName": "Wabbagang",
+      "role": "602514337495646228",
       "games": [
         {
           "key": "dragonwilds",

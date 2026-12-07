@@ -16,7 +16,7 @@ User=allisteras
 WorkingDirectory=/home/allisteras/7daystodie
 Environment=LD_LIBRARY_PATH=/home/allisteras/7daystodie
 # Update first. The leading "-" means a Steam outage doesn't block the start.
-ExecStartPre=-/home/allisteras/steamcmd/steamcmd.sh +force_install_dir /home/allisteras/7daystodie +login anonymous +app_update 294420 +quit
+ExecStartPre=-/home/allisteras/steamcmd/steamcmd.sh +force_install_dir /home/allisteras/7daystodie +login anonymous +app_update 294420 -beta latest_experimental +quit
 ExecStartPre=/usr/bin/mkdir -p /home/allisteras/7daystodie/logs
 # One log, rewritten each start, for Sheogorath to read.
 ExecStart=/home/allisteras/7daystodie/7DaysToDieServer.x86_64 -logfile /home/allisteras/7daystodie/logs/server.log -quit -batchmode -nographics -dedicated -configfile=serverconfig.xml

@@ -61,6 +61,8 @@ const FEATURES = [
 function normalizeGameServers(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const hours = (v, d) => (Number(v) > 0 ? Number(v) : d);
+  // 0 is allowed here: no warning before an Idle Stop.
+  const hoursOrNone = (v, d) => (v !== null && v !== '' && Number(v) >= 0 ? Number(v) : d);
   const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   const games = (Array.isArray(raw.games) ? raw.games : [])
     .filter((g) => g && /^[a-z0-9-]+$/.test(String(g.key || '')) && str(g.log))
@@ -91,7 +93,7 @@ function normalizeGameServers(raw) {
       // then shown for reference only.
       directConnect: g.directConnect !== false,
       idleHours: hours(g.idleHours, 48),
-      warnHours: hours(g.warnHours, 6),
+      warnHours: hoursOrNone(g.warnHours, 6),
       minFreeMb: hours(g.minFreeMb, 2048),
       startMinutes: hours(g.startMinutes, 20),
       colour: Number.isInteger(g.colour) ? g.colour : 0xc0392b,

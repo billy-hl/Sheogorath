@@ -265,8 +265,8 @@
           "passwordKey": "ServerPassword",
           "howToJoin": "**First:** this server runs the **3.5 experimental** build, so your game must be on it too. In Steam: right-click 7 Days to Die > **Properties** > **Betas**, pick **latest_experimental**, and let it update.\n1. In 7 Days to Die, open **Join a Game**, then **Connect to IP**.\n2. Enter the address below (IP in the first box, 26900 in the second).\n3. Enter the password from **Get password** below.\nOr search for **Wabbajack** in the Join a Game list.",
           "port": 26900,
-          "idleHours": 48,
-          "warnHours": 6,
+          "idleHours": 0.5,
+          "warnHours": 0,
           "minFreeMb": 8192,
           "startMinutes": 25,
           "colour": 10038562

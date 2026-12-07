@@ -44,6 +44,8 @@ const TICK_MS = 15_000;
 /** Up this long, and running, before it counts as online: the process is up well before the world is. */
 const SETTLE_MS = 45_000;
 const HOUR = 60 * 60 * 1000;
+/** An Idle time for people: "30 minutes", "1 hour", "48 hours". */
+const span = (h) => (h < 1 ? `${Math.round(h * 60)} minutes` : `${h} hour${h === 1 ? '' : 's'}`);
 const COLOUR = { off: 0x4a4a4a, starting: 0xd9a441, online: 0x3fbf6f, stopping: 0x8a6a2c, failed: 0xc0392b };
 
 const store = jsonFile(path.join(__dirname, '../../data/game-servers.json'), { empty: () => ({ guilds: {} }) });
@@ -447,7 +449,7 @@ function buildPanel(guildId, game) {
       lines.push(`-# ${game.name} has no join-by-address, so search by name; the address is for reference.`);
     }
   }
-  lines.push('', `It stops after ${game.idleHours} hours with nobody on. Only a Creator can stop it sooner, and only when it is empty.`);
+  lines.push('', `It stops after ${span(game.idleHours)} with nobody on. Only a Creator can stop it sooner, and only when it is empty.`);
 
   const embed = new EmbedBuilder()
     .setColor(COLOUR[st.status] ?? game.colour)
@@ -652,10 +654,10 @@ async function tick(guildId, game) {
       if (Object.keys(st.players).length === 0) {
         const due = stopDue(game, st);
         if (due && now >= due) {
-          await stop(guildId, game, `nobody has been on for ${game.idleHours} hours`);
+          await stop(guildId, game, `nobody has been on for ${span(game.idleHours)}`);
           return;
         }
-        if (due && !st.warnedAt && now >= due - game.warnHours * HOUR) await warn(guildId, game, st, due);
+        if (due && game.warnHours > 0 && !st.warnedAt && now >= due - game.warnHours * HOUR) await warn(guildId, game, st, due);
       }
       break;
 
@@ -681,7 +683,7 @@ async function warn(guildId, game, st, due) {
   const msg = await say(guildId,
     `⏳ **${game.name}** stops ${ts(due)}: nobody has been on since ${ts(idleBase(st))}. `
     + 'Join it, or press Keep Up to give it another '
-    + `${game.idleHours} hours.${ping.length ? ` ${ping.map((id) => `<@${id}>`).join(' ')}` : ''}`,
+    + `${span(game.idleHours)}.${ping.length ? ` ${ping.map((id) => `<@${id}>`).join(' ')}` : ''}`,
     { ping, components: [row] });
   edit(guildId, game.key, (s) => { s.warnedAt = Date.now(); s.warnMessageId = msg?.id || null; });
 }
@@ -750,7 +752,7 @@ async function handleButton(interaction) {
     edit(guildId, key, (s) => { s.keepUpAt = Date.now(); });
     await dropWarning(guildId, key);
     await drawPanel(guildId, game).catch(() => {});
-    await interaction.reply({ content: `Done. ${game.name} stays up for another ${game.idleHours} hours unless someone plays.`, ephemeral: true });
+    await interaction.reply({ content: `Done. ${game.name} stays up for another ${span(game.idleHours)} unless someone plays.`, ephemeral: true });
     return;
   }
 
@@ -766,7 +768,7 @@ async function handleButton(interaction) {
 
   if (action === 'stop') {
     if (!isAdmin(interaction.member)) {
-      await interaction.reply({ content: `Only a Creator can stop ${game.name}. Otherwise it stops by itself after ${game.idleHours} hours with nobody on.`, ephemeral: true });
+      await interaction.reply({ content: `Only a Creator can stop ${game.name}. Otherwise it stops by itself after ${span(game.idleHours)} with nobody on.`, ephemeral: true });
       return;
     }
     const st = stateOf(guildId, key);

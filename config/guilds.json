@@ -249,6 +249,22 @@
           "minFreeMb": 6144,
           "startMinutes": 25,
           "colour": 3447003
+        },
+        {
+          "key": "7daystodie",
+          "name": "7 Days to Die",
+          "log": "/home/allisteras/7daystodie/logs/server.log",
+          "joined": "PlayerSpawnedInWorld \\(reason: (?:JoinMultiplayer|EnterMultiplayer)[^)]*\\): EntityID=(\\d+),.*PlayerName='([^']*)'",
+          "left": "Player disconnected: EntityID=(\\d+),.*PlayerName='([^']*)'",
+          "ready": "StartGame done|GameServer\\.LogOn successful",
+          "passwordFile": "/home/allisteras/7daystodie/serverconfig.xml",
+          "passwordKey": "ServerPassword",
+          "howToJoin": "In 7 Days to Die, open Join a Game, search for **Wabbajack**, and press Get password below for the password.",
+          "idleHours": 48,
+          "warnHours": 6,
+          "minFreeMb": 8192,
+          "startMinutes": 25,
+          "colour": 10038562
         }
       ],
       "channel": "1579523121499734098"

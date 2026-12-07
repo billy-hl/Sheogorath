@@ -1,0 +1,31 @@
+# /etc/systemd/system/7daystodie.service
+#
+# The 7 Days to Die dedicated server (native Linux). A Game Server: not
+# enabled at boot. Sheogorath starts it on request through
+# /usr/local/bin/gameserver, which saves and shuts it down from its console.
+[Unit]
+Description=7 Days to Die dedicated server
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=2
+
+[Service]
+Type=simple
+User=allisteras
+WorkingDirectory=/home/allisteras/7daystodie
+Environment=LD_LIBRARY_PATH=/home/allisteras/7daystodie
+# Update first. The leading "-" means a Steam outage doesn't block the start.
+ExecStartPre=-/home/allisteras/steamcmd/steamcmd.sh +force_install_dir /home/allisteras/7daystodie +login anonymous +app_update 294420 +quit
+ExecStartPre=/usr/bin/mkdir -p /home/allisteras/7daystodie/logs
+# One log, rewritten each start, for Sheogorath to read.
+ExecStart=/home/allisteras/7daystodie/7DaysToDieServer.x86_64 -logfile /home/allisteras/7daystodie/logs/server.log -quit -batchmode -nographics -dedicated -configfile=serverconfig.xml
+KillSignal=SIGINT
+TimeoutStartSec=20min
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=30
+SuccessExitStatus=0 130 143
+
+[Install]
+WantedBy=multi-user.target

@@ -29,6 +29,21 @@ case "$game" in
     save_re=''
     save_wait=0
     ;;
+  7daystodie)
+    # Saved and shut down from its own console (telnet on localhost, no
+    # password: 7 Days only listens on localhost when it has none).
+    unit=7daystodie.service
+    save_re=''
+    save_wait=0
+    console_stop() {
+      exec 3<>/dev/tcp/127.0.0.1/8081 || return 1
+      printf 'saveworld\r\n' >&3
+      sleep 10
+      printf 'shutdown\r\n' >&3
+      sleep 2
+      exec 3>&-
+    }
+    ;;
   *)
     echo "unknown game: ${game:-<none>}" >&2
     exit 2
@@ -64,6 +79,14 @@ case "$action" in
         echo "no save seen in ${save_wait}s; stopping anyway"
       fi
       kill "$JOURNAL_PID" 2>/dev/null || true
+    fi
+    if systemctl is-active --quiet "$unit" && declare -F console_stop >/dev/null; then
+      if console_stop; then
+        # Give it up to two minutes to finish on its own before systemd steps in.
+        for _ in $(seq 60); do systemctl is-active --quiet "$unit" || break; sleep 2; done
+      else
+        echo "console not reachable; stopping through systemd"
+      fi
     fi
     systemctl is-active --quiet "$unit" && systemctl stop "$unit"
     echo "stopped $unit"

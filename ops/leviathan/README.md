@@ -26,6 +26,17 @@ To add another game: a `case` entry in `gameserver` (its unit, the log line that
 means the world saved, how long to wait for it) and an entry under
 `gameServers.games` in `config/guilds.json`.
 
+## 7 Days to Die
+
+Native Linux server (app 294420) in `/home/allisteras/7daystodie`, run as
+`7daystodie.service` (not enabled). Saves live in `~/.local/share/7DaysToDie`.
+In `serverconfig.xml`: ServerName and GameName Wabbajack, a generated
+ServerPassword (handed out by Get password), 8 slots on Navezgane, a 2x
+server (LootAbundance 200, XPMultiplier 200), and TelnetEnabled true on port
+8081 with an empty TelnetPassword, so its console only listens on localhost.
+That console is how `gameserver 7daystodie stop` saves and shuts it down.
+Friends outside the house need TCP+UDP 26900 and UDP 26901-26902 forwarded.
+
 ## Enshrouded
 
 Installed 2026-12-07 as a Windows build under Wine (app 2278520), in

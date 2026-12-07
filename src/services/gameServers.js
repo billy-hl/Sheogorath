@@ -167,6 +167,11 @@ function readPassword(game) {
       const group = (JSON.parse(text).userGroups || []).find((g) => g.name === game.passwordGroup);
       return group?.password || null;
     }
+    if (/\.xml$/i.test(game.passwordFile)) {
+      // <property name="ServerPassword" value="..."/> (7 Days to Die)
+      const x = new RegExp(`<property\\s+name="${game.passwordKey}"\\s+value="([^"]*)"`).exec(text);
+      return x?.[1] || null;
+    }
     const m = new RegExp(`^\\s*${game.passwordKey}\\s*=\\s*(.*)$`, 'm').exec(text);
     return m ? m[1].trim().replace(/^"(.*)"$/, '$1') : null;
   } catch {

@@ -82,8 +82,14 @@ function normalizeGameServers(raw) {
       // For a JSON config with user groups (Enshrouded): the group whose
       // password is handed out. Never any other group's.
       passwordGroup: str(g.passwordGroup),
-      // One line on how to find it in the game, shown on its panel.
+      // How to find it in the game, shown on its panel. Line breaks in
+      // it (\n in the JSON) set out numbered steps.
       howToJoin: str(g.howToJoin),
+      // The port people connect on, shown with the home and outside addresses.
+      port: Number.isInteger(g.port) && g.port > 0 && g.port < 65536 ? g.port : null,
+      // False for a game with no join-by-address (Dragonwilds): the address is
+      // then shown for reference only.
+      directConnect: g.directConnect !== false,
       idleHours: hours(g.idleHours, 48),
       warnHours: hours(g.warnHours, 6),
       minFreeMb: hours(g.minFreeMb, 2048),
@@ -98,6 +104,8 @@ function normalizeGameServers(raw) {
     // guild means only Creators, so a renamed role closes the door, not opens it.
     role: SNOWFLAKE.test(String(raw.role || '')) ? String(raw.role) : null,
     roleName: str(raw.roleName),
+    // Leviathan's address on the home network, for people at home.
+    lanAddress: str(raw.lanAddress),
     games,
   };
 }

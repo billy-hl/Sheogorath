@@ -93,6 +93,30 @@ function liveOf(guildId, key) {
 // Leviathan: the script, memory, the log
 // ---------------------------------------------------------------------------
 
+/**
+ * Leviathan's public address, for people outside the house. Asked of ipify on
+ * startup and hourly; nothing is sent but the request itself. Kept in
+ * data/game-servers.json too, so a failed lookup falls back to the last one.
+ */
+let publicIp = null;
+
+async function lookUpPublicIp() {
+  try {
+    const res = await fetch('https://api.ipify.org', {
+      headers: { 'User-Agent': 'Sheogorath' }, signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ip = (await res.text()).trim();
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) throw new Error('not an IPv4 address');
+    publicIp = ip;
+    if (store.read().publicIp !== ip) store.update((db) => { db.publicIp = ip; });
+  } catch (err) {
+    publicIp = publicIp || store.read().publicIp || null;
+    console.error(`[GameServers] Public IP lookup failed (${err?.message || err}); using ${publicIp || 'nothing yet'}`);
+  }
+  return publicIp;
+}
+
 function script(args, timeout = 15 * 60_000) {
   return new Promise((resolve, reject) => {
     execFile(SCRIPT, args, { timeout }, (err, stdout, stderr) => {
@@ -388,7 +412,15 @@ function buildPanel(guildId, game) {
   if (st.lastPlayer && !names.length && !/^\d+$/.test(st.lastPlayer.name)) {
     lines.push(`Last seen: ${st.lastPlayer.name.replace(/[*_`~|]/g, '')}, ${ts(st.lastPlayer.at)}.`);
   }
-  if (game.howToJoin) lines.push('', `**How to join:** ${game.howToJoin}`);
+  if (game.howToJoin) lines.push('', '**How to join**', game.howToJoin);
+  if (game.port) {
+    const lan = configOf(guildId)?.lanAddress;
+    const outside = publicIp || store.read().publicIp;
+    lines.push(`**Address:** at home ${lan ? `\`${lan}:${game.port}\`` : '(not set)'} · everyone else ${outside ? `\`${outside}:${game.port}\`` : '(looking it up)'}`);
+    if (!game.directConnect) {
+      lines.push(`-# ${game.name} has no join-by-address, so search by name; the address is for reference.`);
+    }
+  }
   lines.push('', `It stops after ${game.idleHours} hours with nobody on. Only a Creator can stop it sooner, and only when it is empty.`);
 
   const embed = new EmbedBuilder()
@@ -753,6 +785,11 @@ function startGameServers(discordClient) {
   client = discordClient;
   const guilds = guildIds().filter((id) => configOf(id)?.games.length);
   if (!guilds.length) return;
+
+  if (guilds.some((id) => configOf(id).games.some((g) => g.port))) {
+    lookUpPublicIp();
+    setInterval(lookUpPublicIp, HOUR).unref();
+  }
 
   (async () => {
     for (const guildId of guilds) {

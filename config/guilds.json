@@ -217,6 +217,7 @@
     "gameServers": {
       "channelName": "game-servers",
       "roleName": "Wabbagang",
+      "lanAddress": "192.168.50.100",
       "role": "602514337495646228",
       "games": [
         {
@@ -227,7 +228,9 @@
           "left": "Player Removed from session \\[([0-9a-fA-F]+)\\]-\\[([^\\]]+)\\]",
           "passwordFile": "/home/allisteras/dragonwilds/RSDragonwilds/Saved/Config/LinuxServer/DedicatedServer.ini",
           "passwordKey": "WorldPassword",
-          "howToJoin": "In Dragonwilds, find the server called **Wabbajack** in the dedicated server list, and press Get password below for the password.",
+          "howToJoin": "1. In Dragonwilds, open **Worlds**, then the **Public** tab.\n2. Search for **Wabbajack**. The search is case sensitive.\n3. Join it, and enter the password from **Get password** below.",
+          "port": 7777,
+          "directConnect": false,
           "idleHours": 48,
           "warnHours": 6,
           "minFreeMb": 3072,
@@ -243,7 +246,8 @@
           "ready": "Switching state from LoadEcsScene to Run|'Host_Online'",
           "passwordFile": "/home/allisteras/enshrouded/enshrouded_server.json",
           "passwordGroup": "Friend",
-          "howToJoin": "In Enshrouded, open Play, then Join, search for **Wabbajack**, and press Get password below for the password.",
+          "howToJoin": "1. In Enshrouded, open **Play**, then **Join**.\n2. Pick **Search For Server Name**, type **Wabbajack**, and press **Confirm**.\n3. Press **Join**, and enter the password from **Get password** below.\nOr in Steam: View, Game Servers, Favorites, +, and add the address below.",
+          "port": 15637,
           "idleHours": 48,
           "warnHours": 6,
           "minFreeMb": 6144,
@@ -259,7 +263,8 @@
           "ready": "StartGame done|GameServer\\.LogOn successful",
           "passwordFile": "/home/allisteras/7daystodie/serverconfig.xml",
           "passwordKey": "ServerPassword",
-          "howToJoin": "In 7 Days to Die, open Join a Game, search for **Wabbajack**, and press Get password below for the password.",
+          "howToJoin": "1. In 7 Days to Die, open **Join a Game**, then **Connect to IP**.\n2. Enter the address below (IP in the first box, 26900 in the second).\n3. Enter the password from **Get password** below.\nOr search for **Wabbajack** in the Join a Game list.",
+          "port": 26900,
           "idleHours": 48,
           "warnHours": 6,
           "minFreeMb": 8192,

@@ -94,26 +94,52 @@ function liveOf(guildId, key) {
 // ---------------------------------------------------------------------------
 
 /**
- * Leviathan's public address, for people outside the house. Asked of ipify on
+ * Leviathan's public address, for people outside the house. Looked up on
  * startup and hourly; nothing is sent but the request itself. Kept in
  * data/game-servers.json too, so a failed lookup falls back to the last one.
+ *
+ * Leviathan's Pi-hole blocks most of the what's-my-IP sites, so the sources are tried
+ * in order: ifconfig.me, then OpenDNS asked directly (which skips the Pi-hole),
+ * then the rest.
  */
 let publicIp = null;
+const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+
+const viaHttp = (url) => async () => {
+  const res = await fetch(url, { headers: { 'User-Agent': 'Sheogorath' }, signal: AbortSignal.timeout(5000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.text()).trim();
+};
+
+async function viaOpenDns() {
+  const resolver = new (require('dns').promises.Resolver)({ timeout: 5000, tries: 1 });
+  resolver.setServers(['208.67.222.222', '208.67.220.220']);
+  return (await resolver.resolve4('myip.opendns.com'))[0];
+}
+
+const IP_SOURCES = [
+  ['ifconfig.me', viaHttp('https://ifconfig.me/ip')],
+  ['OpenDNS', viaOpenDns],
+  ['checkip.amazonaws.com', viaHttp('https://checkip.amazonaws.com')],
+  ['icanhazip.com', viaHttp('https://icanhazip.com')],
+  ['api.ipify.org', viaHttp('https://api.ipify.org')],
+];
 
 async function lookUpPublicIp() {
-  try {
-    const res = await fetch('https://api.ipify.org', {
-      headers: { 'User-Agent': 'Sheogorath' }, signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const ip = (await res.text()).trim();
-    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) throw new Error('not an IPv4 address');
-    publicIp = ip;
-    if (store.read().publicIp !== ip) store.update((db) => { db.publicIp = ip; });
-  } catch (err) {
-    publicIp = publicIp || store.read().publicIp || null;
-    console.error(`[GameServers] Public IP lookup failed (${err?.message || err}); using ${publicIp || 'nothing yet'}`);
+  const failures = [];
+  for (const [name, ask] of IP_SOURCES) {
+    try {
+      const ip = String(await ask()).trim();
+      if (!IPV4.test(ip)) throw new Error('not an IPv4 address');
+      publicIp = ip;
+      if (store.read().publicIp !== ip) store.update((db) => { db.publicIp = ip; });
+      return publicIp;
+    } catch (err) {
+      failures.push(`${name}: ${err?.code || err?.message || err}`);
+    }
   }
+  publicIp = publicIp || store.read().publicIp || null;
+  console.error(`[GameServers] Public IP lookup failed (${failures.join('; ')}); using ${publicIp ? 'the last known one' : 'nothing yet'}`);
   return publicIp;
 }
 

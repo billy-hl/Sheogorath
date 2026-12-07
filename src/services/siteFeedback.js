@@ -84,7 +84,10 @@ function watch(db, client, channelId, collection, test, state) {
         return;   // (tried again at the next answer or restart)
       }
     }
-  }, (err) => console.error(`[SiteFeedback] watching ${collection} stopped:`, err.message));
+  }, (err) => {   // (a new key's access can take minutes to arrive; a dropped link comes back)
+    console.error(`[SiteFeedback] watching ${collection} stopped, trying again in a minute:`, err.message);
+    setTimeout(() => watch(db, client, channelId, collection, test, state), 60 * 1000).unref?.();
+  });
 }
 
 function startSiteFeedback(client) {

@@ -9,7 +9,9 @@
  * is doing, who is on, when its Idle Stop is due, and the buttons. Anyone may
  * Start one or Keep it Up; a Creator may Stop one by hand, and only when it is
  * empty. Everything that happens on its own (it came up, it crashed, it is
- * about to be stopped, it was stopped) is a line under the panels.
+ * about to be stopped, it was stopped) is a line under the panels. When a
+ * role is set (`role` or `roleName`), only it and Creators can see the channel
+ * or use any of it, from the panel or by asking him.
  *
  * Who is on comes from the game's own log, tailed every few seconds: one line
  * when a player joins and one when they leave. The log is rewritten each time
@@ -250,6 +252,48 @@ function readLog(guildId, game) {
 }
 
 // ---------------------------------------------------------------------------
+// Who may use them
+// ---------------------------------------------------------------------------
+
+/** The role Game Servers are for, null when they are for everyone, or false when it is set but gone. */
+function roleOf(guild) {
+  const cfg = configOf(guild.id);
+  if (!cfg || (!cfg.role && !cfg.roleName)) return null;
+  const want = cfg.roleName?.toLowerCase();
+  return guild.roles.cache.get(cfg.role)
+    || (want && guild.roles.cache.find((r) => r.name.toLowerCase() === want))
+    || false;
+}
+
+function allowed(member) {
+  if (!member?.guild) return false;
+  if (isAdmin(member)) return true;
+  const role = roleOf(member.guild);
+  if (role === null) return true;
+  return !!role && member.roles.cache.has(role.id);
+}
+
+function refusal(guild) {
+  const role = roleOf(guild);
+  return role ? `Game Servers are for ${role.name}.` : 'Game Servers are not open to you here.';
+}
+
+/** Only the role (and Creators, who see everything) can see the channel; only he can write in it. */
+function overwrites(guild) {
+  const role = roleOf(guild);
+  const quiet = [PermissionFlagsBits.SendMessages, PermissionFlagsBits.AddReactions,
+    PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.CreatePrivateThreads];
+  const out = [
+    { id: guild.roles.everyone.id, deny: role === null ? quiet : [PermissionFlagsBits.ViewChannel, ...quiet] },
+    { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages,
+      PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ManageMessages, PermissionFlagsBits.ReadMessageHistory] },
+  ];
+  if (role) out.push({ id: role.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], deny: quiet });
+  if (role === false) console.warn(`[GameServers] ${guild.name}: the Game Server role is not there any more; only Creators can use them.`);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // The channel and the panels
 // ---------------------------------------------------------------------------
 
@@ -258,7 +302,15 @@ async function channelFor(guildId) {
   if (!cfg || !client) return null;
   if (cfg.channel) {
     const ch = await client.channels.fetch(cfg.channel).catch(() => null);
-    if (ch?.isTextBased?.()) return ch;
+    if (ch?.isTextBased?.()) {
+      if (!permsSet.has(ch.id)) {
+        // Once per run: brings a channel made before the role was set into line.
+        permsSet.add(ch.id);
+        await ch.permissionOverwrites.set(overwrites(ch.guild), 'Game Servers are for one role')
+          .catch((err) => console.warn(`[GameServers] Could not set #${ch.name}'s permissions: ${err.message}`));
+      }
+      return ch;
+    }
   }
   // No channel yet, or it was deleted: make it. Everyone reads, only he writes.
   const guild = await client.guilds.fetch(guildId).catch(() => null);
@@ -267,18 +319,7 @@ async function channelFor(guildId) {
     name: cfg.channelName,
     type: ChannelType.GuildText,
     topic: 'Start a game server here. It stops by itself after a couple of days with nobody on.',
-    permissionOverwrites: [
-      {
-        id: guild.roles.everyone.id,
-        deny: [PermissionFlagsBits.SendMessages, PermissionFlagsBits.AddReactions,
-          PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.CreatePrivateThreads],
-      },
-      {
-        id: client.user.id,
-        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages,
-          PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ManageMessages],
-      },
-    ],
+    permissionOverwrites: overwrites(guild),
     reason: 'Game Server panels',
   });
   updateGuildConfig(guildId, { gameServers: { channel: ch.id } });
@@ -348,6 +389,7 @@ function buildPanel(guildId, game) {
 }
 
 const lastDrawn = new Map();
+const permsSet = new Set();
 
 async function drawPanel(guildId, game) {
   const ch = await channelFor(guildId);
@@ -599,6 +641,11 @@ async function handleButton(interaction) {
   }
   const userId = interaction.user.id;
 
+  if (!allowed(interaction.member)) {
+    await interaction.reply({ content: refusal(interaction.guild), ephemeral: true });
+    return;
+  }
+
   if (action === 'start') {
     await interaction.deferReply({ ephemeral: true });
     try {
@@ -664,6 +711,7 @@ async function handleButton(interaction) {
 // ---------------------------------------------------------------------------
 
 async function startFromChat(guildId, key, requester) {
+  if (requester && !allowed(requester)) throw new Error(refusal(requester.guild).replace(/\.$/, ''));
   const game = gameOf(guildId, String(key).trim().toLowerCase());
   if (!game) {
     const have = (configOf(guildId)?.games || []).map((g) => g.key).join(', ');
@@ -716,5 +764,5 @@ function startGameServers(discordClient) {
 module.exports = {
   startGameServers, isGameServerButton, handleButton, startFromChat, gameKeys,
   // for tests
-  scrub, buildPanel, stopDue, tick, restore, stateOf,
+  scrub, buildPanel, stopDue, tick, restore, stateOf, allowed,
 };

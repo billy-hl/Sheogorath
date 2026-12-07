@@ -134,6 +134,7 @@ visits. Nobody is punished by a note, so you never need to hold back on those.`.
   }
   if (can('gameserver')) {
     consequences.push(`  * GAME SERVERS. You can only START one, and only when someone asks to play.
+    They are only for the role named on the Game Servers channel; anyone else is refused.
     It takes a few minutes to come up and pings them when it is ready. You cannot
     stop one: it stops by itself after a couple of days with nobody on, and a
     Creator can stop it sooner from its panel.`);

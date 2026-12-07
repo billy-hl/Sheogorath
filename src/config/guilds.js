@@ -86,6 +86,11 @@ function normalizeGameServers(raw) {
   return {
     channel: SNOWFLAKE.test(String(raw.channel || '')) ? String(raw.channel) : null,
     channelName: str(raw.channelName) || 'game-servers',
+    // Who may see the channel and use Game Servers, besides Creators: a role,
+    // by ID or by name. Neither set means everyone. Set but not found in the
+    // guild means only Creators, so a renamed role closes the door, not opens it.
+    role: SNOWFLAKE.test(String(raw.role || '')) ? String(raw.role) : null,
+    roleName: str(raw.roleName),
     games,
   };
 }

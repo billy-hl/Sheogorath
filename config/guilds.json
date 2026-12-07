@@ -216,6 +216,7 @@
     },
     "gameServers": {
       "channelName": "game-servers",
+      "roleName": "Wabbagang",
       "games": [
         {
           "key": "dragonwilds",
@@ -232,7 +233,8 @@
           "startMinutes": 20,
           "colour": 12597547
         }
-      ]
+      ],
+      "channel": "1579523121499734098"
     }
   },
   "1547233037765578822": {

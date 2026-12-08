@@ -43,3 +43,7 @@ _Avoid_: Auto-shutdown, timeout
 **Keep Up**:
 A request, made from the Idle Stop warning, that resets a Game Server's Idle time.
 _Avoid_: Extend, snooze
+
+**Restart**:
+A safe Stop followed by a Start, asked for from an online Game Server's panel; the run carries on and its Idle time resets.
+_Avoid_: Reboot, crash restart

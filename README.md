@@ -437,6 +437,7 @@ The games hosted on Leviathan (Dragonwilds, for now) are started from Discord in
 - **Keep Up**: anyone. It resets the Idle time.
 - **Get password**: anyone. It answers privately.
 - **Stop**: Creators only, and only when nobody is on.
+- **Restart**: anyone, while it is online. It saves and stops, then starts again (so it updates too), and pings whoever pressed it when it is back. If people are on, it asks first, since they will be kicked for a few minutes. It is not counted as a crash, and it resets the Idle time like Keep Up.
 
 A crash gets one automatic restart and a line in the channel. A second crash within the hour leaves it off, and Billy gets a DM with the end of its log, with the password scrubbed out. If Leviathan restarts, whatever was up comes back up and its Idle time carries on.
 

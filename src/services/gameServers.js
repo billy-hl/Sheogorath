@@ -467,6 +467,10 @@ function buildPanel(guildId, game) {
     new ButtonBuilder().setCustomId(`${PREFIX}stop:${game.key}`).setLabel('Stop').setEmoji('⏹️')
       .setStyle(ButtonStyle.Danger).setDisabled(st.status !== 'online' || names.length > 0),
   );
+  if (st.status === 'online') {
+    row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}restart:${game.key}`).setLabel('Restart').setEmoji('🔄')
+      .setStyle(ButtonStyle.Secondary));
+  }
   return { embeds: [embed], components: [row] };
 }
 
@@ -579,6 +583,51 @@ async function stop(guildId, game, why) {
   } catch (err) {
     edit(guildId, game.key, (s) => { s.status = 'failed'; s.failure = 'it would not stop'; });
     notifyOwner(`⚠️ ${game.name} would not stop: ${err.message}`);
+  } finally {
+    lv.busy = false;
+    await drawPanel(guildId, game).catch(() => {});
+  }
+}
+
+/**
+ * Restart: a safe Stop (the world saves first), then a Start (so SteamCMD
+ * updates it). The run carries on: want stays 'up', the crew is kept, it is
+ * not a crash, and the Idle time is reset as a Keep Up would.
+ */
+async function restart(guildId, game, userId) {
+  const lv = liveOf(guildId, game.key);
+  if (lv.busy) throw new Error(`${game.name} is already being started or stopped`);
+  if (stateOf(guildId, game.key).status !== 'online') throw new Error(`${game.name} is not up`);
+  lv.busy = true;
+  edit(guildId, game.key, (s) => { s.status = 'stopping'; });
+  addCrew(guildId, game.key, userId);
+  await dropWarning(guildId, game.key);
+  await drawPanel(guildId, game).catch(() => {});
+  await say(guildId, `🔄 **${game.name}** is restarting, asked for by <@${userId}>. It saves, updates and comes back in a few minutes.`);
+  let stopped = false;
+  try {
+    await script([game.key, 'stop']);
+    stopped = true;
+    const before = await unitStatus(game.key).catch(() => ({ restarts: 0 }));
+    await script([game.key, 'start'], 60_000);
+    const now = Date.now();
+    edit(guildId, game.key, (s) => {
+      Object.assign(s, {
+        want: 'up', status: 'starting', startedBy: userId || s.startedBy, startedAt: now, upAt: null,
+        idleSince: null, keepUpAt: now, players: {}, warnedAt: null, warnMessageId: null,
+        restarts: before.restarts || 0, failure: null,
+      });
+    });
+    lv.activeSince = null;
+    lv.pos = null;
+  } catch (err) {
+    if (!stopped) {
+      edit(guildId, game.key, (s) => { s.status = 'failed'; s.want = 'off'; s.failure = 'it would not stop for a restart'; });
+      notifyOwner(`⚠️ ${game.name} would not stop for a restart: ${err.message}`);
+    } else {
+      lv.busy = false;
+      await fail(guildId, game, `it stopped for a restart but would not start again (${err.message})`);
+    }
   } finally {
     lv.busy = false;
     await drawPanel(guildId, game).catch(() => {});
@@ -782,6 +831,40 @@ async function handleButton(interaction) {
     }
     await interaction.reply({ content: `Stopping ${game.name} once the world has saved. That can take up to 8 minutes.`, ephemeral: true });
     await stop(guildId, game, `<@${userId}> stopped it`);
+    return;
+  }
+
+  if (action === 'restartno') {
+    await interaction.update({ content: `Left ${game.name} running.`, components: [] });
+    return;
+  }
+
+  if (action === 'restart' || action === 'restartyes') {
+    const st = stateOf(guildId, key);
+    if (st.status !== 'online') {
+      const msg = { content: `${game.name} is not up, so there is nothing to restart. Press Start instead.`, components: [] };
+      await (action === 'restartyes' ? interaction.update(msg) : interaction.reply({ ...msg, ephemeral: true }));
+      return;
+    }
+    const n = Object.keys(st.players).length;
+    if (action === 'restart' && n) {
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`${PREFIX}restartyes:${key}`).setLabel('Restart anyway').setEmoji('🔄').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(`${PREFIX}restartno:${key}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+      );
+      await interaction.reply({
+        content: `${n} player${n === 1 ? ' is' : 's are'} on ${game.name} and will be kicked for a few minutes. Restart anyway?`,
+        components: [row], ephemeral: true,
+      });
+      return;
+    }
+    const msg = { content: `Restarting ${game.name}: it saves, stops, updates and starts again. I will ping you here when it is up.`, components: [] };
+    await (action === 'restartyes' ? interaction.update(msg) : interaction.reply({ ...msg, ephemeral: true }));
+    try {
+      await restart(guildId, game, userId);
+    } catch (err) {
+      await interaction.followUp({ content: `Could not restart ${game.name}: ${err.message}.`, ephemeral: true }).catch(() => {});
+    }
     return;
   }
 

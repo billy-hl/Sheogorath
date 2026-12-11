@@ -33,7 +33,8 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ChannelType, PermissionFlagsBits,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, MessageFlags,
+  ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize,
 } = require('discord.js');
 const { guildIds, hasFeature, getGuildConfig, updateGuildConfig } = require('../config/guilds');
 const { jsonFile } = require('../storage/jsonFile');
@@ -50,7 +51,8 @@ const HOUR = 60 * 60 * 1000;
 const EVENT_TTL_MS = 12 * HOUR;
 /** An Idle time for people: "30 minutes", "1 hour", "48 hours". */
 const span = (h) => (h < 1 ? `${Math.round(h * 60)} minutes` : `${h} hour${h === 1 ? '' : 's'}`);
-const COLOUR = { off: 0x4a4a4a, starting: 0xd9a441, online: 0x3fbf6f, stopping: 0x8a6a2c, failed: 0xc0392b };
+/** The panel card's edge: green up, amber on the way up or down, red failed, grey off. */
+const COLOUR = { off: 0x747f8d, starting: 0xfaa61a, online: 0x3ba55c, stopping: 0xfaa61a, failed: 0xed4245 };
 
 const store = jsonFile(path.join(__dirname, '../../data/game-servers.json'), { empty: () => ({ guilds: {} }) });
 
@@ -411,10 +413,16 @@ function stopDue(game, st) {
   return base ? base + game.idleHours * HOUR : null;
 }
 
+/**
+ * A game's panel: one Components V2 card (a container whose edge colour is
+ * its state) holding the status, how to join, the Idle rule and the buttons.
+ * Sent with only components and the IsComponentsV2 flag, never content or
+ * embeds, and with no mentions allowed so the names in it do not ping.
+ */
 function buildPanel(guildId, game) {
   const st = stateOf(guildId, game.key);
   const names = Object.values(st.players);
-  const lines = [];
+  const lines = [`## ${game.name}`];
   switch (st.status) {
     case 'starting':
       lines.push(`🟡 **Starting**${st.startedBy ? `, asked for by <@${st.startedBy}>` : ''}. It updates itself first, so give it a few minutes.`);
@@ -444,21 +452,16 @@ function buildPanel(guildId, game) {
   if (st.lastPlayer && !names.length && !/^\d+$/.test(st.lastPlayer.name)) {
     lines.push(`Last seen: ${st.lastPlayer.name.replace(/[*_`~|]/g, '')}, ${ts(st.lastPlayer.at)}.`);
   }
-  if (game.howToJoin) lines.push('', '**How to join**', game.howToJoin);
+  const join = [];
+  if (game.howToJoin) join.push('**How to join**', game.howToJoin);
   if (game.port) {
     const lan = configOf(guildId)?.lanAddress;
     const outside = publicIp || store.read().publicIp;
-    lines.push(`**Address:** at home ${lan ? `\`${lan}:${game.port}\`` : '(not set)'} · everyone else ${outside ? `\`${outside}:${game.port}\`` : '(looking it up)'}`);
+    join.push(`**Address:** at home ${lan ? `\`${lan}:${game.port}\`` : '(not set)'} · everyone else ${outside ? `\`${outside}:${game.port}\`` : '(looking it up)'}`);
     if (!game.directConnect) {
-      lines.push(`-# ${game.name} has no join-by-address, so search by name; the address is for reference.`);
+      join.push(`-# ${game.name} has no join-by-address, so search by name; the address is for reference.`);
     }
   }
-  lines.push('', `It stops after ${span(game.idleHours)} with nobody on. Only a Creator can stop it sooner, and only when it is empty.`);
-
-  const embed = new EmbedBuilder()
-    .setColor(COLOUR[st.status] ?? game.colour)
-    .setTitle(game.name)
-    .setDescription(lines.join('\n'));
 
   const up = st.status === 'online' || st.status === 'starting';
   const row = new ActionRowBuilder().addComponents(
@@ -475,8 +478,22 @@ function buildPanel(guildId, game) {
     row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}restart:${game.key}`).setLabel('Restart').setEmoji('🔄')
       .setStyle(ButtonStyle.Secondary));
   }
-  return { embeds: [embed], components: [row] };
+  const card = new ContainerBuilder()
+    .setAccentColor(COLOUR[st.status] ?? game.colour ?? COLOUR.off)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n')));
+  if (join.length) {
+    card.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent(join.join('\n')));
+  }
+  card.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      `-# It stops after ${span(game.idleHours)} with nobody on. Only a Creator can stop it sooner, and only when it is empty.`))
+    .addActionRowComponents(row);
+  return { components: [card], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
+
+/** Whether a stored panel is already a card; an old embed panel cannot be turned into one. */
+const isCard = (msg) => Boolean(msg?.flags?.has(MessageFlags.IsComponentsV2));
 
 const lastDrawn = new Map();
 const permsSet = new Set();
@@ -485,13 +502,13 @@ async function drawPanel(guildId, game) {
   const ch = await channelFor(guildId);
   if (!ch) return;
   const payload = buildPanel(guildId, game);
-  const key = JSON.stringify([payload.embeds[0].toJSON(), payload.components[0].toJSON()]);
+  const key = JSON.stringify(payload.components.map((c) => c.toJSON()));
   const id = `${guildId}:${game.key}`;
   const st = stateOf(guildId, game.key);
   if (st.messageId) {
     if (lastDrawn.get(id) === key) return;
     const msg = await ch.messages.fetch(st.messageId).catch(() => null);
-    if (msg) {
+    if (msg && isCard(msg)) {
       await msg.edit(payload);
       lastDrawn.set(id, key);
       return;
@@ -546,6 +563,36 @@ async function dropWarning(guildId, key) {
     s.warnedAt = null;
   });
   await deleteMessage(guildId, st.warnMessageId);
+}
+
+/**
+ * On startup, once: if any panel is still an old embed panel, every panel is
+ * posted again as a card, in config order, and the old ones (and the lines
+ * under them) go. Returns the messages to delete once the new panels are up.
+ */
+async function swapOldPanels(guildId) {
+  const ch = await channelFor(guildId);
+  if (!ch) return [];
+  const games = configOf(guildId)?.games || [];
+  let old = false;
+  for (const game of games) {
+    const id = stateOf(guildId, game.key).messageId;
+    const msg = id && await ch.messages.fetch(id).catch(() => null);
+    if (msg && !isCard(msg)) old = true;
+  }
+  if (!old) return [];
+  const gone = [];
+  for (const game of games) {
+    const st = stateOf(guildId, game.key);
+    for (const id of [st.messageId, st.eventMessageId !== st.warnMessageId ? st.eventMessageId : null]) if (id) gone.push(id);
+    edit(guildId, game.key, (s) => {
+      s.messageId = null;
+      if (s.eventMessageId !== s.warnMessageId) { s.eventMessageId = null; s.eventAt = null; }
+    });
+    lastDrawn.delete(`${guildId}:${game.key}`);
+  }
+  console.log(`[GameServers] Panels are old embed panels; posting them again as cards.`);
+  return gone;
 }
 
 /** On the tick: a game's line goes once it is 12 hours old. A warning stays while it stands. */
@@ -974,6 +1021,10 @@ function startGameServers(discordClient) {
 
   (async () => {
     for (const guildId of guilds) {
+      const gone = await swapOldPanels(guildId).catch((err) => {
+        console.warn(`[GameServers] Could not check the panels: ${err?.message || err}`);
+        return [];
+      });
       for (const game of configOf(guildId).games) {
         try {
           await restore(guildId, game);
@@ -982,6 +1033,7 @@ function startGameServers(discordClient) {
           console.error(`[GameServers] Could not set up ${game.key}: ${err?.message || err}`);
         }
       }
+      for (const id of gone) await deleteMessage(guildId, id);
       await tidyChannel(guildId).catch((err) => console.warn(`[GameServers] Could not tidy the channel: ${err?.message || err}`));
     }
   })();

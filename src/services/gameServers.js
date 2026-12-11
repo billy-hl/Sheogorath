@@ -9,7 +9,9 @@
  * is doing, who is on, when its Idle Stop is due, and the buttons. Anyone may
  * Start one or Keep it Up; a Creator may Stop one by hand, and only when it is
  * empty. Everything that happens on its own (it came up, it crashed, it is
- * about to be stopped, it was stopped) is a line under the panels. When a
+ * about to be stopped, it was stopped) is a line under the panels, one per game
+ * at most: a new line replaces the game's last one, and a line goes by itself
+ * after 12 hours, so a quiet channel is just the panels. When a
  * role is set (`role` or `roleName`), only it and Creators can see the channel
  * or use any of it, from the panel or by asking him.
  *
@@ -44,6 +46,8 @@ const TICK_MS = 15_000;
 /** Up this long, and running, before it counts as online: the process is up well before the world is. */
 const SETTLE_MS = 45_000;
 const HOUR = 60 * 60 * 1000;
+/** A line under the panels (up, stopped, crashed...) is taken down after this. The panels carry the state. */
+const EVENT_TTL_MS = 12 * HOUR;
 /** An Idle time for people: "30 minutes", "1 hour", "48 hours". */
 const span = (h) => (h < 1 ? `${Math.round(h * 60)} minutes` : `${h} hour${h === 1 ? '' : 's'}`);
 const COLOUR = { off: 0x4a4a4a, starting: 0xd9a441, online: 0x3fbf6f, stopping: 0x8a6a2c, failed: 0xc0392b };
@@ -65,7 +69,7 @@ function blank() {
   return {
     want: 'off', status: 'off', messageId: null, startedBy: null, startedAt: null, upAt: null,
     idleSince: null, keepUpAt: null, players: {}, crew: [], warnedAt: null, warnMessageId: null,
-    restarts: 0, failure: null, lastPlayer: null,
+    restarts: 0, failure: null, lastPlayer: null, eventMessageId: null, eventAt: null,
   };
 }
 
@@ -498,22 +502,88 @@ async function drawPanel(guildId, game) {
   lastDrawn.set(id, key);
 }
 
-async function say(guildId, content, { ping = [], components = [] } = {}) {
+/** Delete one of his messages in the channel; one that is already gone is fine. */
+async function deleteMessage(guildId, messageId) {
+  if (!messageId) return;
+  const ch = await channelFor(guildId);
+  if (!ch) return;
+  await ch.messages.delete(messageId).catch((err) => {
+    if (err?.code !== 10008) console.warn(`[GameServers] Could not delete a message: ${err.message}`);
+  });
+}
+
+/**
+ * Post a line about one game under the panels. Each game keeps only its
+ * latest line: the one before is deleted first, so the channel stays the
+ * panels plus at most one line per game. A ping still lands, because the new
+ * line carries it.
+ */
+async function say(guildId, key, content, { ping = [], components = [] } = {}) {
   const ch = await channelFor(guildId);
   if (!ch) return null;
-  return ch.send({ content, components, allowedMentions: { users: ping } }).catch((err) => {
+  const before = stateOf(guildId, key).eventMessageId;
+  if (before) {
+    edit(guildId, key, (s) => {
+      if (s.eventMessageId === before) { s.eventMessageId = null; s.eventAt = null; }
+      if (s.warnMessageId === before) s.warnMessageId = null;
+    });
+    await deleteMessage(guildId, before);
+  }
+  const msg = await ch.send({ content, components, allowedMentions: { users: ping } }).catch((err) => {
     console.warn(`[GameServers] Could not post: ${err.message}`);
     return null;
   });
+  if (msg) edit(guildId, key, (s) => { s.eventMessageId = msg.id; s.eventAt = Date.now(); });
+  return msg;
 }
 
 async function dropWarning(guildId, key) {
   const st = stateOf(guildId, key);
   if (!st.warnMessageId) return;
-  edit(guildId, key, (s) => { s.warnMessageId = null; s.warnedAt = null; });
+  edit(guildId, key, (s) => {
+    if (s.eventMessageId === st.warnMessageId) { s.eventMessageId = null; s.eventAt = null; }
+    s.warnMessageId = null;
+    s.warnedAt = null;
+  });
+  await deleteMessage(guildId, st.warnMessageId);
+}
+
+/** On the tick: a game's line goes once it is 12 hours old. A warning stays while it stands. */
+async function expireEvent(guildId, key) {
+  const st = stateOf(guildId, key);
+  if (!st.eventMessageId || !st.eventAt || Date.now() - st.eventAt < EVENT_TTL_MS) return;
+  if (st.eventMessageId === st.warnMessageId) return;
+  edit(guildId, key, (s) => {
+    if (s.eventMessageId === st.eventMessageId) { s.eventMessageId = null; s.eventAt = null; }
+  });
+  await deleteMessage(guildId, st.eventMessageId);
+}
+
+/**
+ * On startup: anything of his in the channel's last 100 messages that is not
+ * a panel or a game's current line goes. People's messages and Discord's own
+ * are left alone.
+ */
+async function tidyChannel(guildId) {
   const ch = await channelFor(guildId);
-  const msg = ch && await ch.messages.fetch(st.warnMessageId).catch(() => null);
-  if (msg) await msg.delete().catch(() => {});
+  if (!ch || !client?.user) return;
+  const keep = new Set();
+  for (const game of configOf(guildId)?.games || []) {
+    const st = stateOf(guildId, game.key);
+    for (const id of [st.messageId, st.eventMessageId, st.warnMessageId]) if (id) keep.add(id);
+  }
+  const recent = await ch.messages.fetch({ limit: 100 }).catch(() => null);
+  if (!recent) return;
+  const old = recent.filter((m) => m.author?.id === client.user.id && !m.system && !keep.has(m.id));
+  if (!old.size) return;
+  let deleted = 0;
+  const bulk = await ch.bulkDelete(old, true).catch(() => null);
+  if (bulk) deleted += bulk.size;
+  for (const m of old.values()) {
+    if (bulk?.has(m.id)) continue;
+    if (await m.delete().then(() => true, (err) => err?.code === 10008)) deleted += 1;
+  }
+  console.log(`[GameServers] Tidied #${ch.name}: deleted ${deleted} old line${deleted === 1 ? '' : 's'}.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -579,7 +649,7 @@ async function stop(guildId, game, why) {
       Object.assign(s, { status: 'off', players: {}, idleSince: null, keepUpAt: null, upAt: null, warnedAt: null });
     });
     await dropWarning(guildId, game.key);
-    await say(guildId, `⏹️ **${game.name}** stopped: ${why}. Press Start on its panel to bring it back.`);
+    await say(guildId, game.key, `⏹️ **${game.name}** stopped: ${why}. Press Start on its panel to bring it back.`);
   } catch (err) {
     edit(guildId, game.key, (s) => { s.status = 'failed'; s.failure = 'it would not stop'; });
     notifyOwner(`⚠️ ${game.name} would not stop: ${err.message}`);
@@ -603,7 +673,7 @@ async function restart(guildId, game, userId) {
   addCrew(guildId, game.key, userId);
   await dropWarning(guildId, game.key);
   await drawPanel(guildId, game).catch(() => {});
-  await say(guildId, `🔄 **${game.name}** is restarting, asked for by <@${userId}>. It saves, updates and comes back in a few minutes.`);
+  await say(guildId, game.key, `🔄 **${game.name}** is restarting, asked for by <@${userId}>. It saves, updates and comes back in a few minutes.`);
   let stopped = false;
   try {
     await script([game.key, 'stop']);
@@ -637,7 +707,7 @@ async function restart(guildId, game, userId) {
 async function fail(guildId, game, reason) {
   edit(guildId, game.key, (s) => { s.status = 'failed'; s.want = 'off'; s.failure = reason; s.players = {}; });
   await dropWarning(guildId, game.key);
-  await say(guildId, `🔴 **${game.name}** is down: ${reason}. I have told Billy. Press Start to try again.`);
+  await say(guildId, game.key, `🔴 **${game.name}** is down: ${reason}. I have told Billy. Press Start to try again.`);
   notifyOwner(`🔴 ${game.name} is down: ${reason}.\nLast lines of its log:\n\`\`\`\n${logTail(game).slice(-1700)}\n\`\`\``);
   await drawPanel(guildId, game).catch(() => {});
 }
@@ -675,7 +745,7 @@ async function tick(guildId, game) {
           // Kept when it is coming back after a restart of Leviathan: its Idle time carries on.
           if (!Object.keys(s.players).length) s.idleSince = s.idleSince || now;
         });
-        await say(guildId, `🟢 **${game.name}** is up.`
+        await say(guildId, game.key, `🟢 **${game.name}** is up.`
           + (st.startedBy ? ` <@${st.startedBy}>, it's ready.` : ''), { ping: st.startedBy ? [st.startedBy] : [] });
       } else if (unit.active === 'failed') {
         await fail(guildId, game, 'it failed while starting');
@@ -691,7 +761,7 @@ async function tick(guildId, game) {
       }
       if (unit.restarts > st.restarts) {
         edit(guildId, game.key, (s) => { s.restarts = unit.restarts; s.players = {}; s.idleSince = now; });
-        await say(guildId, `⚠️ **${game.name}** crashed. It is restarting by itself, so give it a minute.`);
+        await say(guildId, game.key, `⚠️ **${game.name}** crashed. It is restarting by itself, so give it a minute.`);
       }
       if (lv.inactiveTicks >= 2) {
         // Stopped, but not by him: by hand on Leviathan.
@@ -729,7 +799,7 @@ async function warn(guildId, game, st, due) {
     new ButtonBuilder().setCustomId(`${PREFIX}keep:${game.key}`).setLabel('Keep Up').setEmoji('⏳').setStyle(ButtonStyle.Primary),
   );
   const ping = st.crew.slice(0, 20);
-  const msg = await say(guildId,
+  const msg = await say(guildId, game.key,
     `⏳ **${game.name}** stops ${ts(due)}: nobody has been on since ${ts(idleBase(st))}. `
     + 'Join it, or press Keep Up to give it another '
     + `${span(game.idleHours)}.${ping.length ? ` ${ping.map((id) => `<@${id}>`).join(' ')}` : ''}`,
@@ -912,6 +982,7 @@ function startGameServers(discordClient) {
           console.error(`[GameServers] Could not set up ${game.key}: ${err?.message || err}`);
         }
       }
+      await tidyChannel(guildId).catch((err) => console.warn(`[GameServers] Could not tidy the channel: ${err?.message || err}`));
     }
   })();
 
@@ -923,6 +994,7 @@ function startGameServers(discordClient) {
       for (const guildId of guilds) {
         for (const game of configOf(guildId)?.games || []) {
           await tick(guildId, game).catch((err) => console.error(`[GameServers] ${game.key}: ${err?.message || err}`));
+          await expireEvent(guildId, game.key).catch(() => {});
         }
       }
     } finally {

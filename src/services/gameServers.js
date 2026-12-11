@@ -5,8 +5,10 @@
  * while (see CONTEXT.md for the words, docs/adr/0001 for why it goes through
  * one script).
  *
- * One panel per Game Server sits in the guild's game-servers channel: what it
- * is doing, who is on, when its Idle Stop is due, and the buttons. Anyone may
+ * The panels sit in the guild's game-servers channel: what each game is doing,
+ * who is on, when its Idle Stop is due, and the buttons. By default
+ * (`panelStyle: "compact"`) that is one message with a small card per game;
+ * `"cards"` is one big card per game instead. Anyone may
  * Start one or Keep it Up; a Creator may Stop one by hand, and only when it is
  * empty. Everything that happens on its own (it came up, it crashed, it is
  * about to be stopped, it was stopped) is a line under the panels, one per game
@@ -34,7 +36,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, MessageFlags,
-  ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize,
+  ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, SectionBuilder,
 } = require('discord.js');
 const { guildIds, hasFeature, getGuildConfig, updateGuildConfig } = require('../config/guilds');
 const { jsonFile } = require('../storage/jsonFile');
@@ -90,6 +92,22 @@ function edit(guildId, key, change) {
     return change(st);
   });
 }
+
+/** The guild's own stored state: the compact panel's message and the style last drawn. */
+function guildState(guildId) {
+  const g = store.read().guilds?.[guildId] || {};
+  return { panelMessageId: g.panelMessageId || null, panelStyle: g.panelStyle || null };
+}
+
+function editGuild(guildId, change) {
+  return store.update((db) => {
+    db.guilds = db.guilds || {};
+    const g = (db.guilds[guildId] = db.guilds[guildId] || { games: {} });
+    return change(g);
+  });
+}
+
+const styleOf = (guildId) => configOf(guildId)?.panelStyle || 'compact';
 
 function liveOf(guildId, key) {
   const id = `${guildId}:${key}`;
@@ -413,6 +431,119 @@ function stopDue(game, st) {
   return base ? base + game.idleHours * HOUR : null;
 }
 
+/** How to join a game and its address, as the big card shows it and How to join replies with it. */
+function joinLines(guildId, game) {
+  const join = [];
+  if (game.howToJoin) join.push('**How to join**', game.howToJoin);
+  if (game.port) {
+    const lan = configOf(guildId)?.lanAddress;
+    const outside = publicIp || store.read().publicIp;
+    join.push(`**Address:** at home ${lan ? `\`${lan}:${game.port}\`` : '(not set)'} · everyone else ${outside ? `\`${outside}:${game.port}\`` : '(looking it up)'}`);
+    if (!game.directConnect) {
+      join.push(`-# ${game.name} has no join-by-address, so search by name; the address is for reference.`);
+    }
+  }
+  return join;
+}
+
+const plain = (name) => String(name).replace(/[*_`~|]/g, '');
+
+/** One game's small card in the compact panel: a status line, a detail line, the main button beside them, and a row of the rest. */
+function compactCard(guildId, game) {
+  const st = stateOf(guildId, game.key);
+  const names = Object.values(st.players);
+  const rule = `stops ${span(game.idleHours)} after empty`;
+  let status;
+  let detail;
+  switch (st.status) {
+    case 'starting':
+      status = '🟡 Starting';
+      detail = `${st.startedBy ? `Asked for by <@${st.startedBy}> · ` : ''}takes a few minutes`;
+      break;
+    case 'online': {
+      status = '🟢 Online';
+      if (names.length) {
+        const named = Object.entries(st.players).filter(([id, n]) => n !== id).map(([, n]) => plain(n));
+        const who = named.length === names.length ? named.join(', ') : `${names.length} player${names.length === 1 ? '' : 's'}`;
+        detail = `${who} on · ${rule}`;
+      } else {
+        const due = stopDue(game, st);
+        detail = `Nobody on · ${due ? `stops by itself ${ts(due)}` : rule}`;
+      }
+      break;
+    }
+    case 'stopping':
+      status = '🟠 Stopping';
+      detail = 'Saving the world first';
+      break;
+    case 'failed':
+      status = '🔴 Not running';
+      detail = `${st.failure || 'something went wrong'} · press Start to try again`;
+      break;
+    default:
+      status = '⚫ Off';
+      detail = st.lastPlayer && !/^\d+$/.test(st.lastPlayer.name)
+        ? `Last seen ${plain(st.lastPlayer.name)} ${ts(st.lastPlayer.at)} · ${rule}`
+        : `Press Start · ${rule}`;
+  }
+
+  let main;
+  if (st.status === 'online') {
+    main = new ButtonBuilder().setCustomId(`${PREFIX}keep:${game.key}`).setLabel('Keep Up').setEmoji('⏳').setStyle(ButtonStyle.Primary);
+  } else if (st.status === 'starting' || st.status === 'stopping') {
+    // A disabled button still needs an id of its own; it is never pressed.
+    main = new ButtonBuilder().setCustomId(`${PREFIX}busy:${game.key}`)
+      .setLabel(st.status === 'starting' ? 'Starting…' : 'Stopping…').setStyle(ButtonStyle.Secondary).setDisabled(true);
+  } else {
+    main = new ButtonBuilder().setCustomId(`${PREFIX}start:${game.key}`).setLabel('Start').setEmoji('▶️').setStyle(ButtonStyle.Success);
+  }
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`${PREFIX}join:${game.key}`).setLabel('How to join').setEmoji('🧭').setStyle(ButtonStyle.Secondary),
+  );
+  if (game.passwordFile) {
+    row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}pw:${game.key}`).setLabel('Get password').setEmoji('🔑').setStyle(ButtonStyle.Secondary));
+  }
+  if (st.status === 'online') {
+    row.addComponents(
+      new ButtonBuilder().setCustomId(`${PREFIX}restart:${game.key}`).setLabel('Restart').setEmoji('🔄').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(`${PREFIX}stop:${game.key}`).setLabel('Stop').setEmoji('⏹️')
+        .setStyle(ButtonStyle.Secondary).setDisabled(names.length > 0),
+    );
+  }
+
+  return new ContainerBuilder()
+    .setAccentColor(COLOUR[st.status] ?? COLOUR.off)
+    .addSectionComponents(new SectionBuilder()
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${game.name}** · ${status}\n-# ${detail}`))
+      .setButtonAccessory(main))
+    .addActionRowComponents(row);
+}
+
+/** Every component in a message, nested ones and accessories included: Discord allows 40. */
+function countComponents(list) {
+  let n = 0;
+  for (const c of list) {
+    n += 1;
+    if (Array.isArray(c.components)) n += countComponents(c.components);
+    if (c.accessory) n += countComponents([c.accessory]);
+  }
+  return n;
+}
+const MAX_COMPONENTS = 40;
+
+/** The compact panel: one message, every game in config order, a header when it fits. */
+function buildCompact(guildId) {
+  const cards = (configOf(guildId)?.games || []).map((game) => compactCard(guildId, game));
+  const header = new TextDisplayBuilder().setContent(
+    "## Game servers\n-# Press a button to start one. Each stops by itself when nobody's on.");
+  let components = [header, ...cards];
+  if (countComponents(components.map((c) => c.toJSON())) > MAX_COMPONENTS) components = cards;
+  const n = countComponents(components.map((c) => c.toJSON()));
+  if (n > MAX_COMPONENTS) console.warn(`[GameServers] The compact panel needs ${n} components and Discord allows ${MAX_COMPONENTS}; use panelStyle "cards".`);
+  return { components, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+}
+
 /**
  * A game's panel: one Components V2 card (a container whose edge colour is
  * its state) holding the status, how to join, the Idle rule and the buttons.
@@ -452,16 +583,7 @@ function buildPanel(guildId, game) {
   if (st.lastPlayer && !names.length && !/^\d+$/.test(st.lastPlayer.name)) {
     lines.push(`Last seen: ${st.lastPlayer.name.replace(/[*_`~|]/g, '')}, ${ts(st.lastPlayer.at)}.`);
   }
-  const join = [];
-  if (game.howToJoin) join.push('**How to join**', game.howToJoin);
-  if (game.port) {
-    const lan = configOf(guildId)?.lanAddress;
-    const outside = publicIp || store.read().publicIp;
-    join.push(`**Address:** at home ${lan ? `\`${lan}:${game.port}\`` : '(not set)'} · everyone else ${outside ? `\`${outside}:${game.port}\`` : '(looking it up)'}`);
-    if (!game.directConnect) {
-      join.push(`-# ${game.name} has no join-by-address, so search by name; the address is for reference.`);
-    }
-  }
+  const join = joinLines(guildId, game);
 
   const up = st.status === 'online' || st.status === 'starting';
   const row = new ActionRowBuilder().addComponents(
@@ -498,7 +620,57 @@ const isCard = (msg) => Boolean(msg?.flags?.has(MessageFlags.IsComponentsV2));
 const lastDrawn = new Map();
 const permsSet = new Set();
 
-async function drawPanel(guildId, game) {
+/** Draw a game's panel: in the compact style, that is the one shared message, at most once every 2 seconds. */
+function drawPanel(guildId, game) {
+  return styleOf(guildId) === 'compact' ? requestCompact(guildId) : drawCard(guildId, game);
+}
+
+const COMPACT_GAP_MS = 2000;
+const compact = new Map();
+
+/**
+ * Ask for the compact panel to be drawn. Asks that come in while one is
+ * waiting share it, draws are at least 2 seconds apart, and never overlap (so
+ * a first post cannot happen twice). Resolves once the draw is done.
+ */
+function requestCompact(guildId) {
+  let c = compact.get(guildId);
+  if (!c) compact.set(guildId, (c = { last: 0, pending: null, chain: Promise.resolve() }));
+  if (c.pending) return c.pending;
+  const wait = Math.max(0, c.last + COMPACT_GAP_MS - Date.now());
+  c.pending = new Promise((resolve) => setTimeout(resolve, wait)).then(() => {
+    c.pending = null;
+    const run = c.chain.then(() => {
+      c.last = Date.now();
+      return drawCompact(guildId);
+    });
+    c.chain = run.catch(() => {});
+    return run;
+  });
+  return c.pending;
+}
+
+async function drawCompact(guildId) {
+  const ch = await channelFor(guildId);
+  if (!ch) return;
+  const payload = buildCompact(guildId);
+  const key = JSON.stringify(payload.components.map((c) => c.toJSON()));
+  const { panelMessageId } = guildState(guildId);
+  if (panelMessageId) {
+    if (lastDrawn.get(guildId) === key) return;
+    const msg = await ch.messages.fetch(panelMessageId).catch(() => null);
+    if (msg && isCard(msg)) {
+      await msg.edit(payload);
+      lastDrawn.set(guildId, key);
+      return;
+    }
+  }
+  const msg = await ch.send(payload);
+  editGuild(guildId, (g) => { g.panelMessageId = msg.id; g.panelStyle = 'compact'; });
+  lastDrawn.set(guildId, key);
+}
+
+async function drawCard(guildId, game) {
   const ch = await channelFor(guildId);
   if (!ch) return;
   const payload = buildPanel(guildId, game);
@@ -516,6 +688,7 @@ async function drawPanel(guildId, game) {
   }
   const msg = await ch.send(payload);
   edit(guildId, game.key, (s) => { s.messageId = msg.id; });
+  editGuild(guildId, (g) => { g.panelStyle = 'cards'; });
   lastDrawn.set(id, key);
 }
 
@@ -566,33 +739,49 @@ async function dropWarning(guildId, key) {
 }
 
 /**
- * On startup, once: if any panel is still an old embed panel, every panel is
- * posted again as a card, in config order, and the old ones (and the lines
- * under them) go. Returns the messages to delete once the new panels are up.
+ * On startup, once: the panels are made to match the style in config. Panels
+ * of the other style go, and so do old embed panels; when any go, every game's
+ * line goes too, so the new panels are posted under nothing (a standing
+ * warning stays). Returns the messages to delete once the new panels are up.
  */
-async function swapOldPanels(guildId) {
+async function settlePanels(guildId) {
   const ch = await channelFor(guildId);
   if (!ch) return [];
   const games = configOf(guildId)?.games || [];
-  let old = false;
-  for (const game of games) {
-    const id = stateOf(guildId, game.key).messageId;
-    const msg = id && await ch.messages.fetch(id).catch(() => null);
-    if (msg && !isCard(msg)) old = true;
-  }
-  if (!old) return [];
+  const style = styleOf(guildId);
   const gone = [];
+  const { panelMessageId } = guildState(guildId);
+  if (style === 'compact') {
+    if (panelMessageId) {
+      const msg = await ch.messages.fetch(panelMessageId).catch(() => null);
+      if (msg && !isCard(msg)) gone.push(panelMessageId);
+    }
+    for (const game of games) {
+      const id = stateOf(guildId, game.key).messageId;
+      if (id) gone.push(id);
+    }
+  } else {
+    if (panelMessageId) gone.push(panelMessageId);
+    for (const game of games) {
+      const id = stateOf(guildId, game.key).messageId;
+      const msg = id && await ch.messages.fetch(id).catch(() => null);
+      if (msg && !isCard(msg)) { gone.push(...games.map((g) => stateOf(guildId, g.key).messageId).filter(Boolean)); break; }
+    }
+  }
+  if (!gone.length) return [];
   for (const game of games) {
     const st = stateOf(guildId, game.key);
-    for (const id of [st.messageId, st.eventMessageId !== st.warnMessageId ? st.eventMessageId : null]) if (id) gone.push(id);
+    if (st.eventMessageId && st.eventMessageId !== st.warnMessageId) gone.push(st.eventMessageId);
     edit(guildId, game.key, (s) => {
-      s.messageId = null;
+      if (gone.includes(s.messageId)) s.messageId = null;
       if (s.eventMessageId !== s.warnMessageId) { s.eventMessageId = null; s.eventAt = null; }
     });
     lastDrawn.delete(`${guildId}:${game.key}`);
   }
-  console.log(`[GameServers] Panels are old embed panels; posting them again as cards.`);
-  return gone;
+  editGuild(guildId, (g) => { if (gone.includes(g.panelMessageId)) g.panelMessageId = null; });
+  lastDrawn.delete(guildId);
+  console.log(`[GameServers] Posting the panels again in the ${style} style.`);
+  return [...new Set(gone)];
 }
 
 /** On the tick: a game's line goes once it is 12 hours old. A warning stays while it stands. */
@@ -614,7 +803,7 @@ async function expireEvent(guildId, key) {
 async function tidyChannel(guildId) {
   const ch = await channelFor(guildId);
   if (!ch || !client?.user) return;
-  const keep = new Set();
+  const keep = new Set([guildState(guildId).panelMessageId].filter(Boolean));
   for (const game of configOf(guildId)?.games || []) {
     const st = stateOf(guildId, game.key);
     for (const id of [st.messageId, st.eventMessageId, st.warnMessageId]) if (id) keep.add(id);
@@ -922,6 +1111,15 @@ async function handleButton(interaction) {
     return;
   }
 
+  if (action === 'join') {
+    const join = joinLines(guildId, game);
+    await interaction.reply({
+      content: join.length ? `**${game.name}**\n${join.join('\n')}` : `There are no join steps for ${game.name} yet.`,
+      ephemeral: true,
+    });
+    return;
+  }
+
   if (action === 'pw') {
     const pw = readPassword(game);
     addCrew(guildId, key, userId);
@@ -1021,7 +1219,7 @@ function startGameServers(discordClient) {
 
   (async () => {
     for (const guildId of guilds) {
-      const gone = await swapOldPanels(guildId).catch((err) => {
+      const gone = await settlePanels(guildId).catch((err) => {
         console.warn(`[GameServers] Could not check the panels: ${err?.message || err}`);
         return [];
       });
@@ -1058,5 +1256,5 @@ function startGameServers(discordClient) {
 module.exports = {
   startGameServers, isGameServerButton, handleButton, startFromChat, gameKeys,
   // for tests
-  scrub, buildPanel, stopDue, tick, restore, stateOf, allowed,
+  scrub, buildPanel, buildCompact, countComponents, stopDue, tick, restore, stateOf, allowed,
 };

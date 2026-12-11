@@ -108,6 +108,9 @@ function normalizeGameServers(raw) {
     roleName: str(raw.roleName),
     // Leviathan's address on the home network, for people at home.
     lanAddress: str(raw.lanAddress),
+    // "compact": one message holding every game, a small card each.
+    // "cards": one big card per game, as before.
+    panelStyle: raw.panelStyle === 'cards' ? 'cards' : 'compact',
     games,
   };
 }

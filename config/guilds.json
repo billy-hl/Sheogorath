@@ -218,6 +218,7 @@
       "channelName": "game-servers",
       "roleName": "Wabbagang",
       "lanAddress": "192.168.50.100",
+      "panelStyle": "compact",
       "role": "602514337495646228",
       "games": [
         {

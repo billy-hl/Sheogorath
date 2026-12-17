@@ -50,7 +50,6 @@ const { scheduleGameNews } = require('./services/gameNews');
 const { scheduleChangelog } = require('./services/changelog');
 const { scheduleWardogsGold } = require('./services/wardogsGold');
 const { scheduleWardogsPlayers } = require('./services/wardogsPlayers');
-const { scheduleWowRace } = require('./services/wowRace');
 const { schedulePresserWatch } = require('./services/ufcPresser');
 const { schedulePickem, isPickemButton, handleButton: handlePickemButton } = require('./services/pickem');
 const { scheduleUfcResults } = require('./services/ufcResults');
@@ -192,8 +191,8 @@ client.once(Events.ClientReady, async () => {
     console.error('[MusicPanel] Failed to start:', err?.message || err);
   }
 
-  // The web server, for the WARDOGS Steam and Battle.net sign-ins, and only
-  // while one of those features is on somewhere. Failure here must not take
+  // The web server, for the WARDOGS Steam sign-in, and only while
+  // that feature is on somewhere. Failure here must not take
   // the bot down.
   try {
     startWebServer(client);
@@ -276,13 +275,6 @@ client.once(Events.ClientReady, async () => {
     scheduleWardogsPlayers();
   } catch (err) {
     console.error('[WardogsPlayers] Failed to schedule the player count:', err?.message || err);
-  }
-
-  // The WoW Forever race to 60: linked characters' levels, read every ten minutes.
-  try {
-    scheduleWowRace(client);
-  } catch (err) {
-    console.error('[WowRace] Failed to schedule the race:', err?.message || err);
   }
 
   // Weekly UFC card events. Same isolation: ESPN being down is not a boot failure.

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * The one-screen page a sign-in callback (WARDOGS' Steam, Battle.net) answers
+ * The one-screen page a sign-in callback (WARDOGS' Steam) answers
  * the browser with: a title and a line, in Discord's colours.
  */
 

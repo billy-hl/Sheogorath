@@ -45,7 +45,6 @@ const FEATURES = [
   'wardogs',      // /wardogs: WARDOGS stats by Steam sign-in (needs WARDOGS_PUBLIC_URL)
   'wardogsGold',  // /gold, and the WARDOGS gold bar price posted each day it moves (needs a wardogsGold block)
   'wardogsPlayers', // /wardogsplayers: how many are playing WARDOGS on Steam, read every 10 minutes, with a graph
-  'wow',          // /wow: Battle.net sign-in, BattleTags and WoW Forever characters (needs PUBLIC_URL and BLIZZARD_*)
   'clips',        // his commentary over clips, and the Wabbajack (needs ffmpeg; commentary needs ELEVENLABS_*)
   'drops',        // /drops, and Twitch and Kick drops posted for the games we play (needs a gameNews block)
   'voiceLog',     // who joined, left and moved between voice channels, and when; /vclog (staff)
@@ -509,16 +508,6 @@ function normalizeGuild(id, raw) {
     wardogsGold: {
       channel: SNOWFLAKE.test(String(raw.wardogsGold?.channel || '')) ? raw.wardogsGold.channel : null,
       pingRole: SNOWFLAKE.test(String(raw.wardogsGold?.pingRole || '')) ? raw.wardogsGold.pingRole : null,
-    },
-    // The WoW Forever race to 60 (services/wowRace.js), where the `wow`
-    // feature is on: each member's milestones and the first to 60 posted in
-    // `channel`, and `title` hung on whoever gets there first. Unset channel,
-    // only /wow race shows the standings.
-    wow: {
-      channel: SNOWFLAKE.test(String(raw.wow?.channel || '')) ? raw.wow.channel : null,
-      title: typeof raw.wow?.title === 'string' && raw.wow.title.trim()
-        ? raw.wow.title.replace(/\s+/g, ' ').trim().slice(0, 90)
-        : null,
     },
     // Voice log (services/voiceLog.js), where the `voiceLog` feature is on.
     // Every join, leave and move is kept for `keepDays` and read back with

@@ -1,13 +1,12 @@
 'use strict';
 /**
- * The bot's web server. All that is on it is the sign-ins that need a page
+ * The bot's web server. All that is on it is the sign-in that needs a page
  * a browser can come back to:
  *
  *   /wardogs  the WARDOGS Steam sign-in, while some guild has `wardogs` on
  *             (none has since that feature was switched off on 2026-09-30)
- *   /wow      the Battle.net sign-in for /wow, while some guild has `wow` on
  *
- * It starts only while one of them is wanted.
+ * It starts only while that is wanted.
  *
  * It used to serve the companion music page and its control API too. Those
  * were shut down on 2026-11-03, when the music player channel (music/panel.js)
@@ -16,7 +15,6 @@
 const http = require('http');
 const express = require('express');
 const wardogs = require('../services/wardogs');
-const battlenet = require('../services/battlenet');
 const { guildIds, hasFeature } = require('../config/guilds');
 
 const PORT = Number(process.env.CONTROL_API_PORT) || 3005;
@@ -31,17 +29,15 @@ const HOST = process.env.CONTROL_API_HOST || '127.0.0.1';
 function startWebServer() {
   const wanted = (feature) => guildIds().some((id) => hasFeature(id, feature));
   const wardogsOn = wanted('wardogs');
-  const wowOn = wanted('wow');
-  if (!wardogsOn && !wowOn) return null;
+  if (!wardogsOn) return null;
 
   const app = express();
   app.disable('x-powered-by');
 
-  // The sign-ins are unauthenticated on purpose: Steam and Battle.net send the
+  // The sign-in is unauthenticated on purpose: Steam sends the
   // member's browser here, and a one-time nonce from the command is the only
   // thing that gets a request past /login and /callback.
-  if (wardogsOn) app.use('/wardogs', wardogs.routes());
-  if (wowOn) app.use('/wow', battlenet.routes());
+  app.use('/wardogs', wardogs.routes());
 
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 

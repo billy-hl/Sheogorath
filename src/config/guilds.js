@@ -68,7 +68,8 @@ function normalizeGameServers(raw) {
     .map((g) => ({
       key: String(g.key),
       name: str(g.name) || String(g.key),
-      // The game's own log, tailed for who joins and leaves.
+      // The game's own log, tailed for who joins and leaves. A * in the file
+      // name means the newest file that fits.
       log: str(g.log),
       // Regexes over that log. Group 1 is the player's id, group 2 their name
       // (optional: a game that logs no names is shown as a count).
@@ -77,6 +78,9 @@ function normalizeGameServers(raw) {
       // A log line that means the world is loaded and people can join. Without
       // one, a game counts as up once its process has run for a short while.
       ready: str(g.ready),
+      // A second log to look for that line in, when the join log does not have
+      // it (Project Zomboid: joins are in its user log, "SERVER STARTED" in its console).
+      readyLog: str(g.readyLog),
       // Where the world password lives, and the key it sits under.
       passwordFile: str(g.passwordFile),
       passwordKey: str(g.passwordKey) || 'WorldPassword',

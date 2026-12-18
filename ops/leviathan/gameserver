@@ -44,6 +44,25 @@ case "$game" in
       exec 3>&-
     }
     ;;
+  zomboid)
+    # Saved and shut down from its own console, over RCON on localhost. If
+    # that fails, systemd's SIGTERM follows, and the server handles that too.
+    unit=zomboid.service
+    save_re=''
+    save_wait=0
+    console_stop() {
+      /usr/local/bin/gameserver-rcon zomboid save >/dev/null || return 1
+      sleep 5
+      /usr/local/bin/gameserver-rcon zomboid quit >/dev/null || return 1
+    }
+    ;;
+  minecraft)
+    # Nothing to wait for: SIGTERM from its unit is Minecraft's clean stop
+    # (it saves every world on the way down).
+    unit=minecraft.service
+    save_re=''
+    save_wait=0
+    ;;
   *)
     echo "unknown game: ${game:-<none>}" >&2
     exit 2

@@ -1,0 +1,34 @@
+# /etc/systemd/system/minecraft.service
+#
+# A vanilla Minecraft server (Java Edition), for the friend group, in
+# ~/minecraft-server. A Game Server: not enabled at boot. Sheogorath starts it
+# on request through /usr/local/bin/gameserver and stops it when nobody is on.
+#
+# It will not run until ~/minecraft-server/eula.txt says eula=true (Mojang's
+# EULA, https://aka.ms/MinecraftEULA). server.jar is the official one and is
+# not updated by itself: replace it and VERSION to move to a new release.
+#
+# This is NOT the old modded NeoForge server (its files are in
+# ~/backups/gameservers-20261111.tar.zst; the minecraft-* units belong to it).
+[Unit]
+Description=Minecraft server (vanilla, friends)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=2
+
+[Service]
+Type=simple
+User=allisteras
+WorkingDirectory=/home/allisteras/minecraft-server
+ExecStart=/usr/bin/java -Xms1G -Xmx4G -jar server.jar nogui
+# SIGTERM is Minecraft's clean stop: it saves every world and exits.
+KillSignal=SIGTERM
+TimeoutStartSec=10min
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=30
+SuccessExitStatus=0 143
+
+[Install]
+WantedBy=multi-user.target

@@ -268,9 +268,49 @@ function readPassword(game) {
   }
 }
 
+/**
+ * The game's log. A name with a * in it (Project Zomboid names its log after
+ * the minute it started: 18-12-26_12-05_user.txt) is the newest file in that
+ * folder that fits, or null while there is none.
+ */
+function logFile(game) {
+  if (!game.log.includes('*')) return game.log;
+  const dir = path.dirname(game.log);
+  const fits = new RegExp(`^${path.basename(game.log).split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+  let newest = null;
+  let newestAt = -1;
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!fits.test(name)) continue;
+      const at = fs.statSync(path.join(dir, name)).mtimeMs;
+      if (at > newestAt) { newest = path.join(dir, name); newestAt = at; }
+    }
+  } catch {
+    return null;
+  }
+  return newest;
+}
+
+/**
+ * Whether the world is loaded. With `readyLog` (a second log, for a game
+ * whose join log does not say so) it is that file having the `ready` line,
+ * written since this Start; otherwise the `ready` line seen in the join log,
+ * or nothing to wait for when the game has no `ready` at all.
+ */
+function isReady(game, lv, st) {
+  if (!game.ready) return true;
+  if (!game.readyLog) return Boolean(lv.ready);
+  try {
+    if (fs.statSync(game.readyLog).mtimeMs < (st.startedAt || 0)) return false;
+    return new RegExp(game.ready).test(fs.readFileSync(game.readyLog, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 function logTail(game, lines = 15) {
   try {
-    const text = fs.readFileSync(game.log, 'utf8');
+    const text = fs.readFileSync(logFile(game) || game.log, 'utf8');
     return text.trimEnd().split('\n').slice(-lines).map(scrub).join('\n');
   } catch (err) {
     return `(could not read the log: ${err.message})`;
@@ -284,9 +324,11 @@ function logTail(game, lines = 15) {
  */
 function readLog(guildId, game) {
   const lv = liveOf(guildId, game.key);
+  const file = logFile(game);
+  if (!file) return;
   let stat;
   try {
-    stat = fs.statSync(game.log);
+    stat = fs.statSync(file);
   } catch {
     return;
   }
@@ -311,14 +353,14 @@ function readLog(guildId, game) {
 
   let chunk;
   try {
-    const fd = fs.openSync(game.log, 'r');
+    const fd = fs.openSync(file, 'r');
     const buf = Buffer.alloc(Math.min(stat.size - lv.pos, 8 * 1024 * 1024));
     const n = fs.readSync(fd, buf, 0, buf.length, lv.pos);
     fs.closeSync(fd);
     lv.pos += n;
     chunk = lv.rest + buf.slice(0, n).toString('utf8');
   } catch (err) {
-    console.warn(`[GameServers] Could not read ${game.log}: ${err.message}`);
+    console.warn(`[GameServers] Could not read ${file}: ${err.message}`);
     return;
   }
   const lines = chunk.split('\n');
@@ -506,7 +548,7 @@ function joinLines(guildId, game) {
 const plain = (name) => String(name).replace(/[*_`~|]/g, '');
 
 /** One game's small card in the compact panel: a status line, a detail line, the main button beside them, and a row of the rest. */
-function compactCard(guildId, game) {
+function compactCard(guildId, game, { lean = false } = {}) {
   const st = stateOf(guildId, game.key);
   const names = Object.values(st.players);
   const rule = `stops ${span(game.idleHours)} after empty`;
@@ -562,11 +604,12 @@ function compactCard(guildId, game) {
     row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}pw:${game.key}`).setLabel('Get password').setEmoji('🔑').setStyle(ButtonStyle.Secondary));
   }
   if (st.status === 'online') {
-    row.addComponents(
-      new ButtonBuilder().setCustomId(`${PREFIX}restart:${game.key}`).setLabel('Restart').setEmoji('🔄').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId(`${PREFIX}stop:${game.key}`).setLabel('Stop').setEmoji('⏹️')
-        .setStyle(ButtonStyle.Secondary).setDisabled(names.length > 0),
-    );
+    // Lean: no Restart, when every button of every game would not fit in one message.
+    if (!lean) {
+      row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}restart:${game.key}`).setLabel('Restart').setEmoji('🔄').setStyle(ButtonStyle.Secondary));
+    }
+    row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}stop:${game.key}`).setLabel('Stop').setEmoji('⏹️')
+      .setStyle(ButtonStyle.Secondary).setDisabled(names.length > 0));
   }
 
   return new ContainerBuilder()
@@ -591,12 +634,17 @@ const MAX_COMPONENTS = 40;
 
 /** The compact panel: one message, every game in config order, a header when it fits. */
 function buildCompact(guildId) {
-  const cards = (configOf(guildId)?.games || []).map((game) => compactCard(guildId, game));
+  const games = configOf(guildId)?.games || [];
+  const count = (list) => countComponents(list.map((c) => c.toJSON()));
+  const cards = games.map((game) => compactCard(guildId, game));
   const header = new TextDisplayBuilder().setContent(
     "## Game servers\n-# Press a button to start one. Each stops by itself when nobody's on.");
+  // What fits: everything, then without the header, then without the Restart
+  // buttons too (several games up at once is when it gets tight).
   let components = [header, ...cards];
-  if (countComponents(components.map((c) => c.toJSON())) > MAX_COMPONENTS) components = cards;
-  const n = countComponents(components.map((c) => c.toJSON()));
+  if (count(components) > MAX_COMPONENTS) components = cards;
+  if (count(components) > MAX_COMPONENTS) components = games.map((game) => compactCard(guildId, game, { lean: true }));
+  const n = count(components);
   if (n > MAX_COMPONENTS) console.warn(`[GameServers] The compact panel needs ${n} components and Discord allows ${MAX_COMPONENTS}; use panelStyle "cards".`);
   return { components, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
@@ -1031,7 +1079,7 @@ async function tick(guildId, game) {
 
   switch (st.status) {
     case 'starting':
-      if (running && now - lv.activeSince >= SETTLE_MS && (!game.ready || lv.ready)) {
+      if (running && now - lv.activeSince >= SETTLE_MS && isReady(game, lv, st)) {
         edit(guildId, game.key, (s) => {
           s.status = 'online';
           s.upAt = now;
@@ -1395,5 +1443,5 @@ module.exports = {
   startGameServers, isGameServerButton, handleButton, startFromChat, gameKeys,
   // for tests
   scrub, buildPanel, buildCompact, countComponents, stopDue, tick, restore, stateOf, allowed,
-  joinLine, gamesForEvent, checkCalendar,
+  joinLine, gamesForEvent, checkCalendar, logFile, isReady,
 };

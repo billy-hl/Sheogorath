@@ -51,6 +51,47 @@ TelnetEnabled true on port
 That console is how `gameserver 7daystodie stop` saves and shuts it down.
 Friends outside the house need TCP+UDP 26900 and UDP 26901-26902 forwarded.
 
+## Project Zomboid
+
+Vanilla Build 42, native Linux (app 380870), for the friend group. The game is
+in `/home/allisteras/zomboid-server`, and its world, settings and logs in
+`/home/allisteras/zomboid-data` (`-cachedir`), run as `zomboid.service` (not
+enabled). The first run was by hand, to make the admin account (its password is
+in `~/zomboid-data/.admin-password`) and `Server/wabbajack.ini`. In that ini:
+Public false, PublicName Wabbajack, 8 slots, UPnP off, a save every 10 minutes,
+a generated Password (handed out by Get password) and a generated RCONPassword.
+`gameserver zomboid stop` saves and quits it over RCON (`gameserver-rcon`).
+Joins and leaves are read from `Logs/*_user.txt`, which the game names after
+the minute it started. Friends outside the house need UDP 16261-16262 forwarded.
+
+This has nothing to do with the old public, modded server (retired
+2026-09-23): its save is in `~/backup-mirror/gameservers/zomboid`, and the
+`zomboid-*` units and scripts on Leviathan are that server's, all disabled.
+
+## Minecraft
+
+Vanilla Java Edition, the official `server.jar` in `/home/allisteras/minecraft-server`
+(its version is in `VERSION`), on `openjdk-25-jre-headless`, run as
+`minecraft.service` (not enabled) with a 4 GB heap. It does not update itself.
+It will not start until `eula.txt` there says `eula=true`. `server.properties`
+turns the whitelist on, so nobody gets in until their name is added:
+
+```sh
+gameserver-rcon minecraft whitelist add SomeName   # while it is up
+```
+
+It is not on the panel yet: once the EULA is accepted, add `minecraft-game.json`
+(in this folder) to `gameServers.games` in `config/guilds.json`.
+
+Friends outside the house need TCP 25565 forwarded. The old modded NeoForge
+server's files are in `~/backups/gameservers-20261111.tar.zst`.
+
+```sh
+sudo install -m 644 zomboid.service minecraft.service /etc/systemd/system/
+sudo install -o root -g root -m 755 gameserver gameserver-rcon /usr/local/bin/
+sudo systemctl daemon-reload
+```
+
 ## Enshrouded
 
 Installed 2026-12-07 as a Windows build under Wine (app 2278520), in
@@ -84,6 +125,12 @@ sudo ufw allow 26900:26902/udp comment '7 Days to Die'
 # Enshrouded
 sudo ufw insert 1 deny in on tailscale0 to any port 15637 proto udp comment 'Enshrouded: not over Tailscale'
 sudo ufw allow 15637/udp comment 'Enshrouded'
+# Project Zomboid
+sudo ufw insert 1 deny in on tailscale0 to any port 16261:16262 proto udp comment 'Project Zomboid: not over Tailscale'
+sudo ufw allow 16261:16262/udp comment 'Project Zomboid'
+# Minecraft
+sudo ufw insert 1 deny in on tailscale0 to any port 25565 proto tcp comment 'Minecraft: not over Tailscale'
+sudo ufw allow 25565/tcp comment 'Minecraft'
 sudo ufw status numbered
 ```
 

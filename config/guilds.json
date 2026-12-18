@@ -261,6 +261,28 @@
           "aliases": [
             "7dtd"
           ]
+        },
+        {
+          "key": "zomboid",
+          "name": "Project Zomboid",
+          "log": "/home/allisteras/zomboid-data/Logs/*_user.txt",
+          "joined": "(\\d{17}) \"([^\"]+)\" fully connected",
+          "left": "(\\d{17}) \"([^\"]+)\" disconnected player",
+          "ready": "\\*\\*\\* SERVER STARTED \\*\\*\\*",
+          "readyLog": "/home/allisteras/zomboid-data/server-console.txt",
+          "passwordFile": "/home/allisteras/zomboid-data/Server/wabbajack.ini",
+          "passwordKey": "Password",
+          "howToJoin": "This server runs **Build 42**, vanilla, with no mods.\n1. In Project Zomboid, open **Join**, then the **Favorites** tab.\n2. Add the address below (IP in the first box, 16261 as the port), with any username and a password of your own for your character's account.\n3. Put the password from **Get password** below in **Server Password**, save it, and join.",
+          "port": 16261,
+          "idleHours": 48,
+          "warnHours": 6,
+          "minFreeMb": 8192,
+          "startMinutes": 25,
+          "colour": 5763719,
+          "aliases": [
+            "zomboid",
+            "pz"
+          ]
         }
       ],
       "channel": "1579523121499734098"

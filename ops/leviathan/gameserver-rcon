@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""gameserver-rcon <game> <command...>
+
+Send one console command to a Game Server over RCON on localhost, and print
+the answer. Install as /usr/local/bin/gameserver-rcon, mode 755.
+
+    gameserver-rcon zomboid players
+    gameserver-rcon minecraft whitelist add SomeName
+
+The password is read from the game's own settings file, so it is never an
+argument (and so never in `ps` or shell history). Both games listen for RCON
+on every interface; ufw has no rule for either port, so only Leviathan itself
+can reach them.
+"""
+import re
+import socket
+import struct
+import sys
+
+GAMES = {
+    # game: (port, settings file, the line that holds the password)
+    'zomboid': (27015, '/home/allisteras/zomboid-data/Server/wabbajack.ini', r'^RCONPassword=(.*)$'),
+    'minecraft': (25575, '/home/allisteras/minecraft-server/server.properties', r'^rcon\.password=(.*)$'),
+}
+
+
+def packet(rid, ptype, body):
+    p = struct.pack('<ii', rid, ptype) + body.encode('utf-8') + b'\x00\x00'
+    return struct.pack('<i', len(p)) + p
+
+
+def read(sock):
+    raw = sock.recv(4)
+    if len(raw) < 4:
+        return None, ''
+    n = struct.unpack('<i', raw)[0]
+    data = b''
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk:
+            break
+        data += chunk
+    rid = struct.unpack('<i', data[:4])[0]
+    return rid, data[8:-2].decode('utf-8', 'ignore')
+
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[1] not in GAMES:
+        sys.exit('usage: gameserver-rcon <%s> <command...>' % '|'.join(GAMES))
+    port, path, pattern = GAMES[sys.argv[1]]
+    try:
+        with open(path, encoding='utf-8') as f:
+            found = re.search(pattern, f.read(), re.M)
+    except OSError as err:
+        sys.exit('cannot read %s: %s' % (path, err))
+    password = found.group(1).strip() if found else ''
+    if not password:
+        sys.exit('no RCON password set in %s' % path)
+
+    with socket.create_connection(('127.0.0.1', port), timeout=25) as sock:
+        sock.sendall(packet(1, 3, password))
+        rid, _ = read(sock)
+        if rid is None:
+            sys.exit('no answer to the login')
+        if rid == -1:
+            sys.exit('the RCON password was refused')
+        # Zomboid answers a login with an empty packet before the real one.
+        sock.sendall(packet(2, 2, ' '.join(sys.argv[2:])))
+        sock.settimeout(3)
+        out = []
+        try:
+            while True:
+                rid, body = read(sock)
+                if rid is None:
+                    break
+                if rid == 2:
+                    out.append(body)
+                    break
+        except (socket.timeout, TimeoutError):
+            pass
+        text = ''.join(out).strip()
+        if text:
+            print(text)
+
+
+if __name__ == '__main__':
+    main()

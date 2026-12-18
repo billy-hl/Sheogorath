@@ -1,0 +1,35 @@
+# /etc/systemd/system/zomboid.service
+#
+# The Project Zomboid dedicated server (Build 42, vanilla, native Linux), for
+# the friend group. A Game Server: not enabled at boot. Sheogorath starts it on
+# request through /usr/local/bin/gameserver and stops it when nobody is on.
+#
+# This is NOT the old public, modded Wabbajack server (retired 2026-09-23; its
+# save is in ~/backup-mirror/gameservers/zomboid and the zomboid-* units and
+# scripts belong to it). This one lives in ~/zomboid-server (the game) and
+# ~/zomboid-data (world, settings, logs), and shares nothing with it.
+[Unit]
+Description=Project Zomboid dedicated server (vanilla, friends)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=2
+
+[Service]
+Type=simple
+User=allisteras
+WorkingDirectory=/home/allisteras/zomboid-server
+# Update first. The leading "-" means a Steam outage doesn't block the start.
+ExecStartPre=-/home/allisteras/steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /home/allisteras/zomboid-server +login anonymous +app_update 380870 +quit
+ExecStart=/home/allisteras/zomboid-server/start-server.sh -servername wabbajack -cachedir=/home/allisteras/zomboid-data
+# `gameserver zomboid stop` saves and quits it over RCON first. SIGTERM is the
+# fallback, and the server runs its own shutdown handling on it.
+KillSignal=SIGTERM
+TimeoutStartSec=20min
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=30
+SuccessExitStatus=0 143
+
+[Install]
+WantedBy=multi-user.target

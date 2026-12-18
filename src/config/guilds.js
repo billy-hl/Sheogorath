@@ -523,6 +523,9 @@ function normalizeGuild(id, raw) {
       category: raw.voiceRooms.category || null,
       maxPerUser: Number(raw.voiceRooms.maxPerUser) > 0 ? Number(raw.voiceRooms.maxPerUser) : 2,
       maxTotal: Number(raw.voiceRooms.maxTotal) > 0 ? Number(raw.voiceRooms.maxTotal) : 10,
+      // Handed out in order, first free one first; then `namePattern`.
+      names: (Array.isArray(raw.voiceRooms.names) ? raw.voiceRooms.names : [])
+        .filter((n) => typeof n === 'string' && n.trim()).map((n) => n.trim().slice(0, 100)),
       namePattern: typeof raw.voiceRooms.namePattern === 'string' ? raw.voiceRooms.namePattern : null,
     } : null,
     // The WARDOGS gold bar price (services/wardogsGold.js), where the

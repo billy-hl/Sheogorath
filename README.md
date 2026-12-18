@@ -211,7 +211,7 @@ Who is in voice now, and since when, is kept in `data/voice-log/open.json` so a 
 
 Joining the lobby channel (**➕ Create room**) makes you a voice channel of your own and moves you into it. It is deleted when the last person leaves; bots don't count. The owner renames it or sets a user limit from Discord's own channel settings. Everything else about who can see and join it comes from the category.
 
-`voiceRooms` takes `lobby` (the lobby's channel ID) or `lobbyName` (he makes the lobby at startup and saves its ID), `category` (where rooms go; default, beside the lobby), `maxPerUser` (default 2; at the limit, joining the lobby puts you back in your own room), `maxTotal` (default 10) and `namePattern` (default `{user}'s room`). To switch it off, remove the block and delete the lobby.
+`voiceRooms` takes `lobby` (the lobby's channel ID) or `lobbyName` (he makes the lobby at startup and saves its ID), `category` (where rooms go; default, beside the lobby), `maxPerUser` (default 2; at the limit, joining the lobby puts you back in your own room), `maxTotal` (default 10), `names` (handed out in order, the first one not in use) and `namePattern` (default `{user}'s room`, used when there are no `names` left). To switch it off, remove the block and delete the lobby.
 
 ### 📊 Utility
 - `/health` - Check bot health and service status

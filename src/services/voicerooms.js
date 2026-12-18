@@ -31,7 +31,7 @@ const UNKNOWN_CHANNEL = 10003;
 
 // Members whose room is being made right now. Making one takes a few requests,
 // and until it is in guild state the limits below can't see it.
-const making = new Map(); // guildId -> Set of member IDs
+const making = new Map(); // guildId -> Map of member ID to the room's name
 
 const roomsFor = (guildId) => getGuildState(guildId).voiceRooms || {};
 
@@ -64,7 +64,18 @@ async function remove(channel, reason) {
   return true;
 }
 
-function nameFor(member, pattern) {
+/**
+ * The first of the guild's `names` that no voice channel has, so the first room
+ * is always the first name. Past the end of the list, or without one, the
+ * member's own name in `namePattern`.
+ */
+function nameFor(member, { names, namePattern: pattern }) {
+  const taken = new Set([
+    ...member.guild.channels.cache.filter((c) => c.type === ChannelType.GuildVoice).map((c) => c.name),
+    ...(making.get(member.guild.id)?.values() || []),
+  ].map((n) => n.toLowerCase()));
+  const free = names.find((n) => !taken.has(n.toLowerCase()));
+  if (free) return free;
   const raw = (pattern || "{user}'s room").replace('{user}', () => member.displayName);
   return raw.slice(0, NAME_MAX);
 }
@@ -90,12 +101,12 @@ async function createVoice(guild, name, parent, reason) {
 }
 
 /** Create a room for `member` and move them into it. */
-async function spawn(member, cfg) {
+async function spawn(member, cfg, name) {
   const guild = member.guild;
   const lobby = guild.channels.cache.get(cfg.lobby);
   const parent = cfg.category || lobby?.parentId || null;
 
-  const channel = await createVoice(guild, nameFor(member, cfg.namePattern), parent,
+  const channel = await createVoice(guild, name, parent,
     `voice room for ${member.user.username}`);
   remember(guild.id, channel.id, member.id);
 
@@ -148,7 +159,7 @@ async function onVoiceStateUpdate(oldState, newState) {
   const member = newState.member;
   if (!member || member.user.bot) return;
 
-  if (!making.has(guild.id)) making.set(guild.id, new Set());
+  if (!making.has(guild.id)) making.set(guild.id, new Map());
   const busy = making.get(guild.id);
   if (busy.has(member.id)) return;
 
@@ -168,9 +179,10 @@ async function onVoiceStateUpdate(oldState, newState) {
     return;
   }
 
-  busy.add(member.id);
+  const name = nameFor(member, cfg);
+  busy.set(member.id, name);
   try {
-    await spawn(member, cfg);
+    await spawn(member, cfg, name);
   } catch (err) {
     console.warn(`[VoiceRooms] ${guild.name}: could not make a room: ${err?.message || err}`);
   } finally {

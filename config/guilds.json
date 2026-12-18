@@ -24,8 +24,7 @@
       "gameServers"
     ],
     "channels": {
-      "musicPlayer": "1567275568523776242",
-      "defaultVoice": "949392766453043260"
+      "musicPlayer": "1567275568523776242"
     },
     "roles": {
       "admin": "602514337495646228",
@@ -88,7 +87,6 @@
     },
     "ufc": {
       "channel": "380486887309180929",
-      "voiceChannel": "949392766453043260",
       "dmRole": "1269321898035249325",
       "dmContender": true,
       "pickem": {
@@ -206,6 +204,18 @@
       "category": "380486887309180930",
       "maxPerUser": 1,
       "maxTotal": 10,
+      "names": [
+        "Tapped In",
+        "The Shivering Isles",
+        "Mania",
+        "Dementia",
+        "New Sheoth",
+        "The Cheese Cellar",
+        "The Howling Halls",
+        "Passwall",
+        "The Fringe",
+        "The Gatekeeper's Garden"
+      ],
       "namePattern": "{user}'s room",
       "lobby": "1583581341579088024"
     },

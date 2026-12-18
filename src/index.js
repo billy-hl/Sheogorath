@@ -663,6 +663,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
+    // A Game Server form (the whitelist one). Its buttons are routed below.
+    if (interaction.isModalSubmit() && isGameServerButton(interaction)) {
+      await handleGameServerButton(interaction);
+      return;
+    }
+
     // Handle button interactions for music controls
     if (interaction.isButton()) {
       // Sheogorath's Approve/Deny cards are routed first and return early.

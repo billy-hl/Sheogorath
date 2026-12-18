@@ -42,7 +42,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, MessageFlags,
-  GuildScheduledEventStatus,
+  GuildScheduledEventStatus, ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle,
   ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, SectionBuilder,
 } = require('discord.js');
 const { guildIds, hasFeature, getGuildConfig, updateGuildConfig } = require('../config/guilds');
@@ -52,6 +52,7 @@ const { notifyOwner } = require('../utils/errorNotify');
 
 const PREFIX = 'gs:';
 const SCRIPT = process.env.GAMESERVER_SCRIPT || '/usr/local/bin/gameserver';
+const RCON = process.env.GAMESERVER_RCON || '/usr/local/bin/gameserver-rcon';
 const TICK_MS = 15_000;
 /** Up this long, and running, before it counts as online: the process is up well before the world is. */
 const SETTLE_MS = 45_000;
@@ -603,6 +604,9 @@ function compactCard(guildId, game, { lean = false } = {}) {
   if (game.passwordFile) {
     row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}pw:${game.key}`).setLabel('Get password').setEmoji('🔑').setStyle(ButtonStyle.Secondary));
   }
+  if (game.whitelist) {
+    row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}wl:${game.key}`).setLabel('Whitelist me').setEmoji('📝').setStyle(ButtonStyle.Secondary));
+  }
   if (st.status === 'online') {
     // Lean: no Restart, when every button of every game would not fit in one message.
     if (!lean) {
@@ -703,6 +707,10 @@ function buildPanel(guildId, game) {
   );
   if (st.status === 'online') {
     row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}restart:${game.key}`).setLabel('Restart').setEmoji('🔄')
+      .setStyle(ButtonStyle.Secondary));
+  } else if (game.whitelist) {
+    // A row holds five buttons, so on the big card this one gives way to Restart while the game is up.
+    row.addComponents(new ButtonBuilder().setCustomId(`${PREFIX}wl:${game.key}`).setLabel('Whitelist me').setEmoji('📝')
       .setStyle(ButtonStyle.Secondary));
   }
   const card = new ContainerBuilder()
@@ -1238,6 +1246,119 @@ async function checkCalendar(guildId, now = Date.now()) {
 }
 
 // ---------------------------------------------------------------------------
+// The whitelist: a game with no password of its own (Minecraft) lets in the
+// names on its list, and people put themselves on it with the group password
+// ---------------------------------------------------------------------------
+
+const WL_FORM = 'wlform';
+const WL_TRIES = 5;
+const wlTries = new Map();
+
+/** Five wrong passwords an hour each, so the form is no way to guess it. */
+function tooManyTries(userId, now = Date.now()) {
+  const recent = (wlTries.get(userId) || []).filter((at) => now - at < HOUR);
+  wlTries.set(userId, recent);
+  return recent.length >= WL_TRIES;
+}
+
+function whitelistForm(game) {
+  const name = new LabelBuilder().setLabel('Your Minecraft name').setDescription('Java Edition, exactly as it shows in the game.')
+    .setTextInputComponent(new TextInputBuilder().setCustomId('name').setStyle(TextInputStyle.Short).setRequired(true).setMinLength(3).setMaxLength(16));
+  const pw = new LabelBuilder().setLabel('Group password').setDescription('Ask someone in the group if you do not have it.')
+    .setTextInputComponent(new TextInputBuilder().setCustomId('password').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(64));
+  return new ModalBuilder().setCustomId(`${PREFIX}${WL_FORM}:${game.key}`).setTitle(`${game.name} whitelist`.slice(0, 45))
+    .addLabelComponents(name, pw);
+}
+
+/** The account behind a Minecraft name, from Mojang: { uuid (dashed), name (as Mojang spells it) }, or null when there is none. */
+async function mojangProfile(name) {
+  const res = await fetch(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(8000) });
+  if (res.status === 404 || res.status === 204) return null;
+  if (!res.ok) throw new Error(`Mojang answered ${res.status}`);
+  const body = await res.json();
+  if (!/^[0-9a-f]{32}$/i.test(body?.id || '')) return null;
+  const id = body.id.toLowerCase();
+  return { uuid: `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`, name: body.name };
+}
+
+/** Add an entry to a whitelist.json's contents. Returns the new text, or null when that account is already on it. */
+function withWhitelisted(text, profile) {
+  let list;
+  try { list = JSON.parse(text || '[]'); } catch { list = []; }
+  if (!Array.isArray(list)) list = [];
+  if (list.some((e) => String(e?.uuid).toLowerCase() === profile.uuid)) return null;
+  list.push({ uuid: profile.uuid, name: profile.name });
+  return `${JSON.stringify(list, null, 2)}\n`;
+}
+
+/**
+ * Put someone on a game's whitelist. While the game is up it is told over
+ * RCON (it rewrites its own file); while it is off the file is written, and
+ * the game reads it at its next Start. Returns true when they were added and
+ * false when they were on it already.
+ */
+async function whitelist(game, profile) {
+  const unit = await unitStatus(game.key).catch(() => null);
+  if (unit?.active === 'active' && game.whitelist.rcon) {
+    const out = await new Promise((resolve, reject) => {
+      execFile(RCON, [game.whitelist.rcon, 'whitelist', 'add', profile.name], { timeout: 40_000 }, (err, stdout, stderr) => {
+        if (err) reject(new Error((stderr || err.message).trim().split('\n').pop()));
+        else resolve(String(stdout));
+      });
+    });
+    return !/already/i.test(out);
+  }
+  let text = '[]';
+  try { text = fs.readFileSync(game.whitelist.file, 'utf8'); } catch { /* no list yet */ }
+  const next = withWhitelisted(text, profile);
+  if (next === null) return false;
+  fs.writeFileSync(game.whitelist.file, next);
+  return true;
+}
+
+async function handleWhitelistForm(interaction, game) {
+  const userId = interaction.user.id;
+  if (tooManyTries(userId)) {
+    await interaction.reply({ content: 'That is too many wrong passwords. Try again in an hour.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  let expected = '';
+  try { expected = fs.readFileSync(game.whitelist.passwordFile, 'utf8').trim(); } catch { /* handled below */ }
+  if (!expected) {
+    await interaction.reply({ content: `${game.name} has no group password set, so nobody can be let in from here. Tell a Creator.`, flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const given = interaction.fields.getTextInputValue('password').trim();
+  if (given.toLowerCase() !== expected.toLowerCase()) {
+    wlTries.get(userId).push(Date.now());
+    await interaction.reply({ content: 'That is not the group password.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const name = interaction.fields.getTextInputValue('name').trim();
+  if (!/^\w{3,16}$/.test(name)) {
+    await interaction.reply({ content: 'A Minecraft name is 3 to 16 letters, digits or underscores.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  try {
+    const profile = await mojangProfile(name);
+    if (!profile) {
+      await interaction.editReply(`There is no Minecraft: Java Edition account called **${plain(name)}**. Check the spelling and try again.`);
+      return;
+    }
+    const added = await whitelist(game, profile);
+    addCrew(interaction.guild.id, game.key, userId);
+    console.log(`[GameServers] ${game.key}: ${interaction.user.tag} whitelisted ${profile.name}${added ? '' : ' (already on it)'}.`);
+    await interaction.editReply(added
+      ? `**${plain(profile.name)}** is on the ${game.name} whitelist. Press Start if it is not up, then join.`
+      : `**${plain(profile.name)}** was on the ${game.name} whitelist already.`);
+  } catch (err) {
+    console.warn(`[GameServers] ${game.key}: could not whitelist ${name}: ${err.message}`);
+    await interaction.editReply(`Could not add you to the whitelist: ${err.message}. Try again in a minute.`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Buttons
 // ---------------------------------------------------------------------------
 
@@ -1256,6 +1377,17 @@ async function handleButton(interaction) {
 
   if (!allowed(interaction.member)) {
     await interaction.reply({ content: refusal(interaction.guild), flags: MessageFlags.Ephemeral });
+    return;
+  }
+
+  if (action === 'wl' || action === WL_FORM) {
+    if (!game.whitelist) {
+      await interaction.reply({ content: `${game.name} has no whitelist.`, flags: MessageFlags.Ephemeral });
+    } else if (action === 'wl') {
+      await interaction.showModal(whitelistForm(game));
+    } else {
+      await handleWhitelistForm(interaction, game);
+    }
     return;
   }
 
@@ -1443,5 +1575,5 @@ module.exports = {
   startGameServers, isGameServerButton, handleButton, startFromChat, gameKeys,
   // for tests
   scrub, buildPanel, buildCompact, countComponents, stopDue, tick, restore, stateOf, allowed,
-  joinLine, gamesForEvent, checkCalendar, logFile, isReady,
+  joinLine, gamesForEvent, checkCalendar, logFile, isReady, withWhitelisted, mojangProfile, tooManyTries,
 };

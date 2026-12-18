@@ -291,7 +291,7 @@
           "joined": "\\]: (\\w{1,16}) joined the game$",
           "left": "\\]: (\\w{1,16}) left the game$",
           "ready": "\\]: Done \\(",
-          "howToJoin": "Java Edition, vanilla, on the latest release.\n1. Ask a Creator to whitelist your Minecraft name first: the server only lets in names on its list.\n2. In Minecraft, open **Multiplayer**, then **Add Server**, and enter the address below.",
+          "howToJoin": "Java Edition, vanilla, on the latest release.\n1. Press **Whitelist me** below, and enter your Minecraft name and the group password. Once is enough.\n2. In Minecraft, open **Multiplayer**, then **Add Server**, and enter the address below.",
           "port": 25565,
           "idleHours": 48,
           "warnHours": 6,
@@ -300,7 +300,12 @@
           "colour": 5763719,
           "aliases": [
             "mc"
-          ]
+          ],
+          "whitelist": {
+            "file": "/home/allisteras/minecraft-server/whitelist.json",
+            "passwordFile": "/home/allisteras/minecraft-server/.join-password",
+            "rcon": "minecraft"
+          }
         }
       ],
       "channel": "1579523121499734098"

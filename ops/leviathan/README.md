@@ -75,7 +75,10 @@ Vanilla Java Edition, the official `server.jar` in `/home/allisteras/minecraft-s
 `minecraft.service` (not enabled) with a 4 GB heap. It does not update itself.
 `eula.txt` there says `eula=true`: Billy agreed to Mojang's EULA on 2026-12-18.
 `gameserver minecraft stop` stops it over RCON, which saves the world. `server.properties`
-turns the whitelist on, so nobody gets in until their name is added:
+turns the whitelist on, so nobody gets in until their name is added. People add
+themselves with **Whitelist me** on the panel, which asks for the group password
+in `~/minecraft-server/.join-password` (one line, mode 600; change it there).
+By hand:
 
 ```sh
 gameserver-rcon minecraft whitelist add SomeName   # while it is up

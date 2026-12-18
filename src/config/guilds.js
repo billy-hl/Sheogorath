@@ -100,6 +100,12 @@ function normalizeGameServers(raw) {
       minFreeMb: hours(g.minFreeMb, 2048),
       startMinutes: hours(g.startMinutes, 20),
       colour: Number.isInteger(g.colour) ? g.colour : 0xc0392b,
+      // For a game with no password of its own (Minecraft): its whitelist file,
+      // the file holding the group password people give to put themselves on
+      // it, and the name gameserver-rcon knows the game by.
+      whitelist: g.whitelist && str(g.whitelist.file) && str(g.whitelist.passwordFile)
+        ? { file: str(g.whitelist.file), passwordFile: str(g.whitelist.passwordFile), rcon: str(g.whitelist.rcon) }
+        : null,
       // False to say nothing when someone joins it.
       announceJoins: g.announceJoins !== false,
       // Other names a scheduled event may call it by ("7dtd"), besides its key and name.

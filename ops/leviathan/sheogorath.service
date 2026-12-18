@@ -1,0 +1,22 @@
+# /etc/systemd/system/sheogorath.service
+#
+# Sheogorath himself. Ordered after network-online.target, not network.target:
+# after a reboot the bot used to start before DNS was up and die on its first
+# lookup. (He also waits out a network that is not there yet on his own, in
+# src/index.js, so this is the belt to those braces.)
+[Unit]
+Description=Sheogorath Discord Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=allisteras
+WorkingDirectory=/home/allisteras/Sheogorath
+ExecStart=/usr/bin/node src/index.js
+Restart=always
+RestartSec=10
+EnvironmentFile=/home/allisteras/Sheogorath/.env
+
+[Install]
+WantedBy=multi-user.target

@@ -22,7 +22,7 @@ try {
 }
 process.on('exit', () => { try { fs.unlinkSync(LOCK_FILE); } catch {} });
 process.on('SIGTERM', () => process.exit(0));
-const { Client, GatewayIntentBits, Events, Partials, MessageReferenceType } = require('discord.js');
+const { Client, GatewayIntentBits, Events, Partials, MessageReferenceType, MessageFlags } = require('discord.js');
 const { getVoiceConnection } = require('@discordjs/voice');
 const { setUserActivity } = require('./storage/state');
 const { handleInstagramLinks } = require('./services/instagram');
@@ -715,7 +715,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       // same gate as the commands rather than trusting who can see them.
       const denied = musicDenialReason(guildId, interaction.member);
       if (denied) {
-        await interaction.reply({ content: denied, ephemeral: true });
+        await interaction.reply({ content: denied, flags: MessageFlags.Ephemeral });
         return;
       }
 
@@ -725,24 +725,24 @@ client.on(Events.InteractionCreate, async (interaction) => {
           if (player) {
             if (player.state.status === 'playing') {
               pausePlayer(guildId);
-              await interaction.reply({ content: '⏸️ Paused', ephemeral: true });
+              await interaction.reply({ content: '⏸️ Paused', flags: MessageFlags.Ephemeral });
             } else {
               resumePlayer(guildId);
-              await interaction.reply({ content: '▶️ Resumed', ephemeral: true });
+              await interaction.reply({ content: '▶️ Resumed', flags: MessageFlags.Ephemeral });
             }
           } else {
-            await interaction.reply({ content: '❌ No music playing', ephemeral: true });
+            await interaction.reply({ content: '❌ No music playing', flags: MessageFlags.Ephemeral });
           }
           break;
 
         case 'music_skip':
           await skipSong(guildId);
-          await interaction.reply({ content: '⏭️ Skipped', ephemeral: true });
+          await interaction.reply({ content: '⏭️ Skipped', flags: MessageFlags.Ephemeral });
           break;
 
         case 'music_stop':
           stopPlayer(guildId);
-          await interaction.reply({ content: '⏹️ Stopped', ephemeral: true });
+          await interaction.reply({ content: '⏹️ Stopped', flags: MessageFlags.Ephemeral });
           break;
 
         case 'music_remove':
@@ -753,12 +753,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
             const removed = removeTrackFromRadio(trackTitle);
             if (removed) {
               await skipSong(guildId);
-              await interaction.reply({ content: `🗑️ Removed **${trackTitle}** from radio playlist and skipped`, ephemeral: true });
+              await interaction.reply({ content: `🗑️ Removed **${trackTitle}** from radio playlist and skipped`, flags: MessageFlags.Ephemeral });
             } else {
-              await interaction.reply({ content: `❌ Could not find **${trackTitle}** in radio playlist`, ephemeral: true });
+              await interaction.reply({ content: `❌ Could not find **${trackTitle}** in radio playlist`, flags: MessageFlags.Ephemeral });
             }
           } else {
-            await interaction.reply({ content: '❌ Could not identify track', ephemeral: true });
+            await interaction.reply({ content: '❌ Could not identify track', flags: MessageFlags.Ephemeral });
           }
           break;
       }
@@ -1103,4 +1103,33 @@ process.on('SIGINT', () => {
   process.exit(0);
 });
 
-client.login(process.env.DISCORD_TOKEN);
+/**
+ * Log in, and keep trying while the network is not there yet.
+ *
+ * After Leviathan's 4 AM reboots the bot was started before DNS was up:
+ * login() threw EAI_AGAIN, nothing caught it, and the process died to be
+ * started again by systemd ten seconds later. A name that will not resolve or
+ * a connection that will not open is waited out here instead. Anything else
+ * (a bad token, say) still ends the process, loudly.
+ */
+const NETWORK_NOT_UP = new Set([
+  'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+
+async function login(attempt = 1) {
+  try {
+    await client.login(process.env.DISCORD_TOKEN);
+  } catch (err) {
+    const code = err?.code || err?.cause?.code;
+    if (!NETWORK_NOT_UP.has(code)) {
+      console.error('[Login] Could not log in:', err?.message || err);
+      process.exit(1);
+    }
+    const wait = Math.min(30, 2 * attempt);
+    console.warn(`[Login] Discord is not reachable yet (${code}); trying again in ${wait}s.`);
+    setTimeout(() => login(attempt + 1), wait * 1000);
+  }
+}
+
+login();

@@ -283,6 +283,24 @@
             "zomboid",
             "pz"
           ]
+        },
+        {
+          "key": "minecraft",
+          "name": "Minecraft",
+          "log": "/home/allisteras/minecraft-server/logs/latest.log",
+          "joined": "\\]: (\\w{1,16}) joined the game$",
+          "left": "\\]: (\\w{1,16}) left the game$",
+          "ready": "\\]: Done \\(",
+          "howToJoin": "Java Edition, vanilla, on the latest release.\n1. Ask a Creator to whitelist your Minecraft name first: the server only lets in names on its list.\n2. In Minecraft, open **Multiplayer**, then **Add Server**, and enter the address below.",
+          "port": 25565,
+          "idleHours": 48,
+          "warnHours": 6,
+          "minFreeMb": 4096,
+          "startMinutes": 10,
+          "colour": 5763719,
+          "aliases": [
+            "mc"
+          ]
         }
       ],
       "channel": "1579523121499734098"

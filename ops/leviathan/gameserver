@@ -57,11 +57,14 @@ case "$game" in
     }
     ;;
   minecraft)
-    # Nothing to wait for: SIGTERM from its unit is Minecraft's clean stop
-    # (it saves every world on the way down).
+    # Stopped from its own console, over RCON on localhost: "stop" saves every
+    # world and exits. A bare SIGTERM was tried on 26.4.1 and logged no save.
     unit=minecraft.service
     save_re=''
     save_wait=0
+    console_stop() {
+      /usr/local/bin/gameserver-rcon minecraft stop >/dev/null || return 1
+    }
     ;;
   *)
     echo "unknown game: ${game:-<none>}" >&2

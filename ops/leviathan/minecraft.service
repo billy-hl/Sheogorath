@@ -22,7 +22,8 @@ Type=simple
 User=allisteras
 WorkingDirectory=/home/allisteras/minecraft-server
 ExecStart=/usr/bin/java -Xms1G -Xmx4G -jar server.jar nogui
-# SIGTERM is Minecraft's clean stop: it saves every world and exits.
+# `gameserver minecraft stop` stops it over RCON first ("stop" saves every
+# world). SIGTERM is only the fallback.
 KillSignal=SIGTERM
 TimeoutStartSec=10min
 TimeoutStopSec=120

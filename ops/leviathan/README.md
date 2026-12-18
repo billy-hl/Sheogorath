@@ -73,15 +73,13 @@ This has nothing to do with the old public, modded server (retired
 Vanilla Java Edition, the official `server.jar` in `/home/allisteras/minecraft-server`
 (its version is in `VERSION`), on `openjdk-25-jre-headless`, run as
 `minecraft.service` (not enabled) with a 4 GB heap. It does not update itself.
-It will not start until `eula.txt` there says `eula=true`. `server.properties`
+`eula.txt` there says `eula=true`: Billy agreed to Mojang's EULA on 2026-12-18.
+`gameserver minecraft stop` stops it over RCON, which saves the world. `server.properties`
 turns the whitelist on, so nobody gets in until their name is added:
 
 ```sh
 gameserver-rcon minecraft whitelist add SomeName   # while it is up
 ```
-
-It is not on the panel yet: once the EULA is accepted, add `minecraft-game.json`
-(in this folder) to `gameServers.games` in `config/guilds.json`.
 
 Friends outside the house need TCP 25565 forwarded. The old modded NeoForge
 server's files are in `~/backups/gameservers-20261111.tar.zst`.

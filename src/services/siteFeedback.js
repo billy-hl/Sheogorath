@@ -97,9 +97,10 @@ function startSiteFeedback(client) {
     console.log(`[SiteFeedback] off: no Firebase key at ${KEY}`);
     return;
   }
-  const admin = require('firebase-admin');
-  const app = admin.apps.length ? admin.app() : admin.initializeApp({ credential: admin.credential.cert(require(KEY)) });
-  const db = app.firestore();
+  const { initializeApp, getApps, getApp, cert } = require('firebase-admin/app');
+  const { getFirestore } = require('firebase-admin/firestore');
+  const app = getApps().length ? getApp() : initializeApp({ credential: cert(require(KEY)) });
+  const db = getFirestore(app);
   const state = readState();
   const now = Date.now();
   for (const sf of wanted) {

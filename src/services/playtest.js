@@ -22,7 +22,7 @@
  * index into config, and the agreement button nothing at all, so a crafted
  * custom_id has nothing to name.
  */
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } = require('discord.js');
 const { getGuildConfig } = require('../config/guilds');
 
 const AGREE = 'playtest:agree';
@@ -83,7 +83,7 @@ function buildDownloadsMessage(guildId) {
 async function handleButton(interaction) {
   const cfg = configFor(interaction.guild.id);
   if (!cfg) {
-    await interaction.reply({ content: 'That button is not wired to anything any more.', ephemeral: true });
+    await interaction.reply({ content: 'That button is not wired to anything any more.', flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === AGREE) await handleAgree(interaction, cfg);
@@ -105,26 +105,26 @@ async function handleAgree(interaction, cfg) {
   const role = interaction.guild.roles.cache.get(cfg.role)
     || await interaction.guild.roles.fetch(cfg.role).catch(() => null);
   if (!role) {
-    await interaction.reply({ content: 'The tester role has been deleted. Tell an admin.', ephemeral: true });
+    await interaction.reply({ content: 'The tester role has been deleted. Tell an admin.', flags: MessageFlags.Ephemeral });
     return;
   }
 
   const me = interaction.guild.members.me;
   if (!me || role.comparePositionTo(me.roles.highest) >= 0) {
     console.warn(`[Playtest] ${interaction.guild.name}: "${role.name}" sits at or above my highest role.`);
-    await interaction.reply({ content: 'I am not allowed to hand that role out. Tell an admin.', ephemeral: true });
+    await interaction.reply({ content: 'I am not allowed to hand that role out. Tell an admin.', flags: MessageFlags.Ephemeral });
     return;
   }
 
   const member = interaction.member;
   if (member.roles.cache.has(role.id)) {
-    await interaction.reply({ content: `You are already in: ${channelOf(cfg)}.`, ephemeral: true });
+    await interaction.reply({ content: `You are already in: ${channelOf(cfg)}.`, flags: MessageFlags.Ephemeral });
     return;
   }
 
   // Counting the testers means fetching the member list, which can outlast the
   // three seconds Discord gives a reply.
-  await interaction.deferReply({ ephemeral: true });
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const outcome = await oneAtATime(interaction.guild.id, () => admit(interaction, cfg, role, member));
   if (outcome.error) {
     console.warn(`[Playtest] ${interaction.guild.name}: could not give "${role.name}": ${outcome.error}`);
@@ -186,17 +186,17 @@ async function handleDownload(interaction, cfg) {
   const dl = cfg.downloads;
   const file = dl?.files[Number(interaction.customId.slice(DL.length))];
   if (!file) {
-    await interaction.reply({ content: 'That button is not wired to anything any more.', ephemeral: true });
+    await interaction.reply({ content: 'That button is not wired to anything any more.', flags: MessageFlags.Ephemeral });
     return;
   }
   if (!interaction.member.roles.cache.has(cfg.role)) {
     await interaction.reply({
       content: `The builds are for testers.${cfg.post ? ` Agree to the playtest terms in <#${cfg.post}> first.` : ''}`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
-  await interaction.deferReply({ ephemeral: true });
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const link = `https://github.com/${dl.repo}/releases/download/${encodeURIComponent(dl.tag)}/${encodeURIComponent(file.asset)}`;
   const asset = await assetInfo(dl, file.asset);
   if (asset === MISSING) {

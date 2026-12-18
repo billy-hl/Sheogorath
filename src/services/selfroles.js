@@ -13,7 +13,7 @@
  * refused. The allowlist is the security boundary; the button is only a
  * convenient way to reach it.
  */
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } = require('discord.js');
 const { getGuildConfig } = require('../config/guilds');
 
 const PREFIX = 'selfrole:';
@@ -71,21 +71,21 @@ async function handleButton(interaction) {
   // The allowlist check. Not a sanity check — the authorisation check.
   const spec = specsFor(interaction.guild.id).find((s) => s.role === wanted);
   if (!spec) {
-    await interaction.reply({ content: 'That button is not wired to anything any more.', ephemeral: true });
+    await interaction.reply({ content: 'That button is not wired to anything any more.', flags: MessageFlags.Ephemeral });
     return;
   }
 
   const role = interaction.guild.roles.cache.get(spec.role)
     || await interaction.guild.roles.fetch(spec.role).catch(() => null);
   if (!role) {
-    await interaction.reply({ content: 'That role has been deleted. Tell a Warden.', ephemeral: true });
+    await interaction.reply({ content: 'That role has been deleted. Tell a Warden.', flags: MessageFlags.Ephemeral });
     return;
   }
 
   const me = interaction.guild.members.me;
   if (!me || role.comparePositionTo(me.roles.highest) >= 0) {
     console.warn(`[SelfRoles] ${interaction.guild.name}: "${role.name}" sits at or above my highest role.`);
-    await interaction.reply({ content: 'I am not allowed to hand that one out. Tell a Warden.', ephemeral: true });
+    await interaction.reply({ content: 'I am not allowed to hand that one out. Tell a Warden.', flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -100,7 +100,7 @@ async function handleButton(interaction) {
     if (had) {
       await interaction.reply({
         content: `You are on **${role.name}**, and that is settled. A Warden can move you if it was a mistake.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -110,7 +110,7 @@ async function handleButton(interaction) {
       const other = interaction.guild.roles.cache.get(held.role);
       await interaction.reply({
         content: `You are already on **${other ? other.name : held.label}**. Factions are picked once — ask a Warden if it needs changing.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -119,7 +119,7 @@ async function handleButton(interaction) {
   try {
     if (had) {
       await member.roles.remove(role, 'self-assign button');
-      await interaction.reply({ content: `Dropped **${role.name}**.`, ephemeral: true });
+      await interaction.reply({ content: `Dropped **${role.name}**.`, flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -140,11 +140,11 @@ async function handleButton(interaction) {
     await member.roles.add(role, 'self-assign button');
     await interaction.reply({
       content: `Took **${role.name}**.` + (dropped.length ? ` Dropped **${dropped.join('**, **')}**.` : ''),
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   } catch (err) {
     console.warn(`[SelfRoles] ${interaction.guild.name}: toggle of "${role.name}" failed: ${err?.message || err}`);
-    await interaction.reply({ content: 'That did not work. Tell a Warden.', ephemeral: true });
+    await interaction.reply({ content: 'That did not work. Tell a Warden.', flags: MessageFlags.Ephemeral });
   }
 }
 

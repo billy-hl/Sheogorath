@@ -19,7 +19,7 @@
  */
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder, LabelBuilder, TextInputBuilder,
-  TextInputStyle, StringSelectMenuBuilder, FileUploadBuilder, AttachmentBuilder,
+  TextInputStyle, StringSelectMenuBuilder, FileUploadBuilder, AttachmentBuilder, MessageFlags,
 } = require('discord.js');
 const { getGuildConfig } = require('../config/guilds');
 
@@ -99,13 +99,13 @@ function pageForm(fb, n, files = true) {
 async function handleFeedback(interaction) {
   const c = configFor(interaction.guildId);
   if (!c) {
-    await interaction.reply({ content: 'That button is not wired to anything any more.', ephemeral: true });
+    await interaction.reply({ content: 'That button is not wired to anything any more.', flags: MessageFlags.Ephemeral });
     return;
   }
   if (!mayAnswer(interaction.member, c.playtest)) {
     await interaction.reply({
       content: `The feedback form is for testers.${c.playtest.post ? ` Join the playtest in <#${c.playtest.post}> first.` : ''}`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -116,7 +116,7 @@ async function handleFeedback(interaction) {
 async function openPage(interaction, fb) {
   const n = interaction.customId === START ? 0 : Number(interaction.customId.slice(PAGE.length));
   if (!Number.isInteger(n) || n < 0 || n >= fb.pages.length) {
-    await interaction.reply({ content: 'That button is not wired to anything any more.', ephemeral: true });
+    await interaction.reply({ content: 'That button is not wired to anything any more.', flags: MessageFlags.Ephemeral });
     return;
   }
   try {
@@ -146,10 +146,10 @@ function answerOf(fields, q) {
 async function takePage(interaction, fb) {
   const n = Number(interaction.customId.slice(FORM.length));
   if (!Number.isInteger(n) || n < 0 || n >= fb.pages.length) {
-    await interaction.reply({ content: 'That form is not wired to anything any more.', ephemeral: true });
+    await interaction.reply({ content: 'That form is not wired to anything any more.', flags: MessageFlags.Ephemeral });
     return;
   }
-  await interaction.deferReply({ ephemeral: true });
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const pages = fb.pages.length;
   const member = interaction.member;
   const key = `${interaction.guildId}:${member.id}`;

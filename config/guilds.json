@@ -31,7 +31,8 @@
       "admin": "602514337495646228",
       "musicPlayer": [
         "602514337495646228",
-        "602514822013386752"
+        "602514822013386752",
+        "602515352072486923"
       ]
     },
     "ai": {
@@ -256,140 +257,13 @@
           "warnHours": 0,
           "minFreeMb": 8192,
           "startMinutes": 25,
-          "colour": 10038562
+          "colour": 10038562,
+          "aliases": [
+            "7dtd"
+          ]
         }
       ],
       "channel": "1579523121499734098"
-    }
-  },
-  "1547233037765578822": {
-    "name": "wabbajack-community",
-    "features": [
-      "ai",
-      "music",
-      "moderation",
-      "instagram",
-      "twitter",
-      "tiktok",
-      "reddit",
-      "textImageMod",
-      "automod",
-      "voiceLog",
-      "activity"
-    ],
-    "channels": {
-      "rules": "1547235338752106618",
-      "help": "1547235343454052432",
-      "music": "1547235344116621373",
-      "defaultVoice": "1547233039384584266",
-      "commandLog": "1547235358239100949",
-      "selfRoles": null
-    },
-    "roles": {
-      "member": "1547235333802950717",
-      "veteran": "1547235334947864606",
-      "staff": "1547235335459831929",
-      "admin": "1547235335983857684",
-      "onJoin": "1547235333802950717"
-    },
-    "ai": {
-      "mode": "enforce",
-      "standing": "This is the Wabbajack Community's common room — a social hall that gathers around whatever game is current, Wardogs for the moment. You are its host and its resident lunatic: you greet, you needle, you remember what people tell you, and you keep the room civil without ever being the reason someone leaves it. The Wardens hold the authority here; you hold the room’s attention.",
-      "powers": [
-        "note",
-        "memory",
-        "clearnotes",
-        "flag",
-        "delete",
-        "timeout",
-        "title",
-        "untitle",
-        "dm",
-        "say",
-        "react",
-        "pin",
-        "thread",
-        "poll",
-        "nick",
-        "channel",
-        "nudge"
-      ],
-      "titles": {
-        "admin": "Creator",
-        "staff": "Warden"
-      }
-    },
-    "selfRoles": [
-      {
-        "role": "1547268970200039535",
-        "label": "Lonestar",
-        "emoji": "🟦",
-        "description": "Blue team.",
-        "group": "team",
-        "sticky": true
-      },
-      {
-        "role": "1547268970770468895",
-        "label": "Valkyra",
-        "emoji": "🟥",
-        "description": "Red team.",
-        "group": "team",
-        "sticky": true
-      },
-      {
-        "role": "1547268971504603206",
-        "label": "Manticore",
-        "emoji": "🟩",
-        "description": "Green team.",
-        "group": "team",
-        "sticky": true
-      },
-      {
-        "role": "1547235333047849043",
-        "label": "Wardogs",
-        "emoji": "🐕",
-        "description": "Pinged when people are getting a Wardogs group together."
-      },
-      {
-        "role": "1547239382824784015",
-        "label": "Streams",
-        "emoji": "🔴",
-        "description": "Pinged when Allisteras or Fish go live on Twitch."
-      }
-    ],
-    "twitch": {
-      "channel": "1547239386993790981",
-      "pingRole": "1547239382824784015",
-      "pollMinutes": 3,
-      "streamers": [
-        {
-          "login": "allisteras",
-          "name": "Allisteras"
-        },
-        {
-          "login": "stickmanfish",
-          "name": "Fish"
-        }
-      ]
-    },
-    "youtube": {
-      "channel": "1547344285341458502",
-      "pingRole": null,
-      "pollMinutes": 15,
-      "feeds": [
-        {
-          "channelId": "UCimHc9QeZGIDuwZsyj5MTQA",
-          "name": "Allisteras",
-          "handle": "@Allisteras"
-        }
-      ]
-    },
-    "voiceRooms": {
-      "lobby": "1547419741931442216",
-      "category": null,
-      "maxPerUser": 2,
-      "maxTotal": 10,
-      "namePattern": "{user}'s room"
     }
   },
   "1560039768845328394": {

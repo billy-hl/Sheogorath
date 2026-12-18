@@ -206,7 +206,8 @@
       "category": "380486887309180930",
       "maxPerUser": 1,
       "maxTotal": 10,
-      "namePattern": "{user}'s room"
+      "namePattern": "{user}'s room",
+      "lobby": "1583581341579088024"
     },
     "gameServers": {
       "channelName": "game-servers",

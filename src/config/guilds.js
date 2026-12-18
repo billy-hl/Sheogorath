@@ -96,6 +96,10 @@ function normalizeGameServers(raw) {
       minFreeMb: hours(g.minFreeMb, 2048),
       startMinutes: hours(g.startMinutes, 20),
       colour: Number.isInteger(g.colour) ? g.colour : 0xc0392b,
+      // False to say nothing when someone joins it.
+      announceJoins: g.announceJoins !== false,
+      // Other names a scheduled event may call it by ("7dtd"), besides its key and name.
+      aliases: (Array.isArray(g.aliases) ? g.aliases : []).map(str).filter(Boolean),
     }));
   return {
     channel: SNOWFLAKE.test(String(raw.channel || '')) ? String(raw.channel) : null,
@@ -107,6 +111,11 @@ function normalizeGameServers(raw) {
     roleName: str(raw.roleName),
     // Leviathan's address on the home network, for people at home.
     lanAddress: str(raw.lanAddress),
+    // Where "X just hopped on" goes. Unset, it is the game's line under the panels.
+    joinChannel: SNOWFLAKE.test(String(raw.joinChannel || '')) ? String(raw.joinChannel) : null,
+    // A game named in a scheduled event is Started this long before it. False turns that off.
+    startForEvents: raw.startForEvents !== false,
+    eventLeadMinutes: Number(raw.eventLeadMinutes) > 0 ? Number(raw.eventLeadMinutes) : 30,
     // "compact": one message holding every game, a small card each.
     // "cards": one big card per game, as before.
     panelStyle: raw.panelStyle === 'cards' ? 'cards' : 'compact',

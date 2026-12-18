@@ -27,6 +27,12 @@
  * Keep Up or Get password during this run: the log knows game names, not
  * Discord people, and those are the people who were here for it.
  *
+ * Someone joining is a line under the panels too ("X just hopped on"), unless
+ * the game has `announceJoins: false`. And a game named in a scheduled Discord
+ * event is Started half an hour before it (`eventLeadMinutes`), or kept up if
+ * it is already running, with its Idle time counted from the event's start;
+ * `startForEvents: false` turns that off.
+ *
  * Starting, stopping and asking after a game all go through
  * /usr/local/bin/gameserver, never systemctl directly, so his reach over
  * Leviathan can later be cut down to that one script.
@@ -36,6 +42,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, MessageFlags,
+  GuildScheduledEventStatus,
   ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, SectionBuilder,
 } = require('discord.js');
 const { guildIds, hasFeature, getGuildConfig, updateGuildConfig } = require('../config/guilds');
@@ -51,6 +58,12 @@ const SETTLE_MS = 45_000;
 const HOUR = 60 * 60 * 1000;
 /** A line under the panels (up, stopped, crashed...) is taken down after this. The panels carry the state. */
 const EVENT_TTL_MS = 12 * HOUR;
+/** The same player joining again within this (a crash, a relog) is not said twice. */
+const JOIN_QUIET_MS = 10 * 60_000;
+/** How often the guild's scheduled events are read, and how late into one a game is still started for it. */
+const CALENDAR_CHECK_MS = 5 * 60_000;
+const CALENDAR_LATE_MS = HOUR;
+const DEFAULT_LEAD_MINUTES = 30;
 /** An Idle time for people: "30 minutes", "1 hour", "48 hours". */
 const span = (h) => (h < 1 ? `${Math.round(h * 60)} minutes` : `${h} hour${h === 1 ? '' : 's'}`);
 /** The panel card's edge: green up, amber on the way up or down, red failed, grey off. */
@@ -311,7 +324,11 @@ function readLog(guildId, game) {
   const lines = chunk.split('\n');
   lv.rest = lines.pop();
   const when = lv.catchingUp ? stampOf : () => Date.now();
+  // Only joins that happen while he is watching are announced: reading the log
+  // again from the top (after his own restart) is old news.
+  const happeningNow = !lv.catchingUp;
   lv.catchingUp = false;
+  const arrived = [];
 
   const ready = game.ready ? new RegExp(game.ready) : null;
   const joined = game.joined ? new RegExp(game.joined) : null;
@@ -320,6 +337,7 @@ function readLog(guildId, game) {
     if (ready?.test(line)) lv.ready = true;
     const j = joined?.exec(line);
     if (j) {
+      if (happeningNow && !stateOf(guildId, game.key).players[j[1]]) arrived.push(j[2] || j[1]);
       edit(guildId, game.key, (st) => {
         st.players[j[1]] = j[2] || j[1];
         st.idleSince = null;
@@ -342,6 +360,45 @@ function readLog(guildId, game) {
   edit(guildId, game.key, (st) => {
     if (st.status === 'online' && !Object.keys(st.players).length && !st.idleSince) st.idleSince = Date.now();
   });
+  if (arrived.length) {
+    announceJoins(guildId, game, arrived).catch((err) => console.warn(`[GameServers] Could not announce a join: ${err?.message || err}`));
+  }
+}
+
+/** "**A**", "**A** and **B**", "**A**, **B** and 2 more": who joined, for the line under the panels. */
+function joinLine(game, names, onNow = 0) {
+  const named = names.filter((n) => !/^\d+$/.test(n)).map((n) => `**${plain(n)}**`);
+  const rest = names.length - named.length;
+  // A game whose log only gives a number (Enshrouded) has nobody to name.
+  if (rest) named.push(named.length ? `${rest} more` : (rest === 1 ? 'Someone' : `${rest} people`));
+  const who = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0];
+  return `🎮 ${who} just hopped on **${game.name}**.${onNow > names.length ? ` ${onNow} on now.` : ''}`;
+}
+
+/**
+ * Say who just joined, as the game's line under the panels (so it replaces
+ * the game's last line and goes by itself after 12 hours), or in
+ * `gameServers.joinChannel` when one is set. Nobody is pinged.
+ */
+async function announceJoins(guildId, game, names) {
+  if (game.announceJoins === false) return;
+  const lv = liveOf(guildId, game.key);
+  lv.announced = lv.announced || new Map();
+  const now = Date.now();
+  const who = [...new Set(names)].filter((n) => now - (lv.announced.get(n) || 0) >= JOIN_QUIET_MS);
+  if (!who.length) return;
+  for (const n of who) lv.announced.set(n, now);
+  const line = joinLine(game, who, Object.keys(stateOf(guildId, game.key).players).length);
+  const elsewhere = configOf(guildId)?.joinChannel;
+  if (elsewhere) {
+    const ch = await client?.channels.fetch(elsewhere).catch(() => null);
+    if (ch?.isTextBased?.()) {
+      await ch.send({ content: line, allowedMentions: { parse: [] } });
+      return;
+    }
+  }
+  await dropWarning(guildId, game.key);
+  await say(guildId, game.key, line);
 }
 
 // ---------------------------------------------------------------------------
@@ -1062,6 +1119,77 @@ async function restore(guildId, game) {
 }
 
 // ---------------------------------------------------------------------------
+// Scheduled events: a game named in one is Started ahead of it
+// ---------------------------------------------------------------------------
+
+/** What an event has to mention for it to be about this game: its key, its name, or an alias. */
+function termsOf(game) {
+  return [game.key, game.name, ...(game.aliases || [])].map((s) => String(s).toLowerCase().trim()).filter(Boolean);
+}
+
+/** The games an event is about, from its name, description and location. Whole words only. */
+function gamesForEvent(guildId, event) {
+  const text = [event.name, event.description, event.entityMetadata?.location].filter(Boolean).join('\n').toLowerCase();
+  const mentions = (term) => new RegExp(`(^|[^a-z0-9])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`).test(text);
+  return (configOf(guildId)?.games || []).filter((game) => termsOf(game).some(mentions));
+}
+
+/**
+ * Start a game for an event, or keep it up when it is already running. Either
+ * way its Idle time counts from the event's start, so it is still there when
+ * people turn up. Returns false when the game is busy and it should be tried
+ * again on the next check.
+ */
+async function startForEvent(guildId, game, event) {
+  const lv = liveOf(guildId, game.key);
+  const st = stateOf(guildId, game.key);
+  if (lv.busy || st.status === 'stopping') return false;
+  const begins = event.scheduledStartTimestamp;
+  const name = plain(event.name);
+  try {
+    const wasUp = st.status === 'online' || st.status === 'starting';
+    if (!wasUp) await start(guildId, game.key, null);
+    edit(guildId, game.key, (s) => { s.keepUpAt = Math.max(s.keepUpAt || 0, begins, Date.now()); });
+    await dropWarning(guildId, game.key);
+    if (!wasUp) {
+      await say(guildId, game.key, `🗓️ Starting **${game.name}** for **${name}**, which begins ${ts(begins)}.`);
+    }
+    console.log(`[GameServers] ${game.key}: ${wasUp ? 'kept up' : 'started'} for the event "${event.name}".`);
+  } catch (err) {
+    console.warn(`[GameServers] ${game.key}: could not start for the event "${event.name}": ${err.message}`);
+    await say(guildId, game.key, `⚠️ Could not start **${game.name}** for **${name}**: ${err.message}. Press Start on its panel to try again.`);
+  }
+  await drawPanel(guildId, game).catch(() => {});
+  return true;
+}
+
+/** Every scheduled event about to begin (or begun in the last hour): its games are Started, once per event. */
+async function checkCalendar(guildId, now = Date.now()) {
+  const cfg = configOf(guildId);
+  if (!cfg || cfg.startForEvents === false) return;
+  const guild = client?.guilds.cache.get(guildId);
+  if (!guild) return;
+  const events = await guild.scheduledEvents.fetch();
+  const lead = (cfg.eventLeadMinutes ?? DEFAULT_LEAD_MINUTES) * 60_000;
+  for (const event of events.values()) {
+    const begins = event.scheduledStartTimestamp;
+    const on = event.status === GuildScheduledEventStatus.Scheduled || event.status === GuildScheduledEventStatus.Active;
+    if (!on || !begins || now < begins - lead || now > begins + CALENDAR_LATE_MS) continue;
+    for (const game of gamesForEvent(guildId, event)) {
+      const id = `${event.id}:${game.key}`;
+      if (store.read().guilds?.[guildId]?.eventStarts?.[id]) continue;
+      if (!(await startForEvent(guildId, game, event))) continue;
+      editGuild(guildId, (g) => {
+        g.eventStarts = g.eventStarts || {};
+        g.eventStarts[id] = now;
+        // An event is over long before a week is out; its record can go.
+        for (const [k, at] of Object.entries(g.eventStarts)) if (now - at > 7 * 24 * HOUR) delete g.eventStarts[k];
+      });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Buttons
 // ---------------------------------------------------------------------------
 
@@ -1073,18 +1201,18 @@ async function handleButton(interaction) {
   const guildId = interaction.guild?.id;
   const game = guildId && gameOf(guildId, key);
   if (!game) {
-    await interaction.reply({ content: 'That button is not wired to anything any more.', ephemeral: true });
+    await interaction.reply({ content: 'That button is not wired to anything any more.', flags: MessageFlags.Ephemeral });
     return;
   }
   const userId = interaction.user.id;
 
   if (!allowed(interaction.member)) {
-    await interaction.reply({ content: refusal(interaction.guild), ephemeral: true });
+    await interaction.reply({ content: refusal(interaction.guild), flags: MessageFlags.Ephemeral });
     return;
   }
 
   if (action === 'start') {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       await interaction.editReply(await start(guildId, key, userId));
     } catch (err) {
@@ -1096,18 +1224,19 @@ async function handleButton(interaction) {
   if (action === 'keep') {
     const st = stateOf(guildId, key);
     if (st.status !== 'online') {
-      await interaction.reply({ content: `${game.name} is not up, so there is nothing to keep up.`, ephemeral: true });
+      await interaction.reply({ content: `${game.name} is not up, so there is nothing to keep up.`, flags: MessageFlags.Ephemeral });
       return;
     }
     addCrew(guildId, key, userId);
     if (Object.keys(st.players).length) {
-      await interaction.reply({ content: 'People are on it right now, so it is not going anywhere.', ephemeral: true });
+      await interaction.reply({ content: 'People are on it right now, so it is not going anywhere.', flags: MessageFlags.Ephemeral });
       return;
     }
-    edit(guildId, key, (s) => { s.keepUpAt = Date.now(); });
+    // Never earlier than a hold already set for a scheduled event.
+    edit(guildId, key, (s) => { s.keepUpAt = Math.max(s.keepUpAt || 0, Date.now()); });
     await dropWarning(guildId, key);
     await drawPanel(guildId, game).catch(() => {});
-    await interaction.reply({ content: `Done. ${game.name} stays up for another ${span(game.idleHours)} unless someone plays.`, ephemeral: true });
+    await interaction.reply({ content: `Done. ${game.name} stays up for another ${span(game.idleHours)} unless someone plays.`, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -1115,7 +1244,7 @@ async function handleButton(interaction) {
     const join = joinLines(guildId, game);
     await interaction.reply({
       content: join.length ? `**${game.name}**\n${join.join('\n')}` : `There are no join steps for ${game.name} yet.`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -1125,26 +1254,26 @@ async function handleButton(interaction) {
     addCrew(guildId, key, userId);
     await interaction.reply({
       content: pw ? `The ${game.name} password is ||${pw}||. Keep it in the group.` : `${game.name} has no password.`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
 
   if (action === 'stop') {
     if (!isAdmin(interaction.member)) {
-      await interaction.reply({ content: `Only a Creator can stop ${game.name}. Otherwise it stops by itself after ${span(game.idleHours)} with nobody on.`, ephemeral: true });
+      await interaction.reply({ content: `Only a Creator can stop ${game.name}. Otherwise it stops by itself after ${span(game.idleHours)} with nobody on.`, flags: MessageFlags.Ephemeral });
       return;
     }
     const st = stateOf(guildId, key);
     if (st.status !== 'online') {
-      await interaction.reply({ content: `${game.name} is not up.`, ephemeral: true });
+      await interaction.reply({ content: `${game.name} is not up.`, flags: MessageFlags.Ephemeral });
       return;
     }
     if (Object.keys(st.players).length) {
-      await interaction.reply({ content: `People are on ${game.name} right now, so it stays up.`, ephemeral: true });
+      await interaction.reply({ content: `People are on ${game.name} right now, so it stays up.`, flags: MessageFlags.Ephemeral });
       return;
     }
-    await interaction.reply({ content: `Stopping ${game.name} once the world has saved. That can take up to 8 minutes.`, ephemeral: true });
+    await interaction.reply({ content: `Stopping ${game.name} once the world has saved. That can take up to 8 minutes.`, flags: MessageFlags.Ephemeral });
     await stop(guildId, game, `<@${userId}> stopped it`);
     return;
   }
@@ -1158,7 +1287,7 @@ async function handleButton(interaction) {
     const st = stateOf(guildId, key);
     if (st.status !== 'online') {
       const msg = { content: `${game.name} is not up, so there is nothing to restart. Press Start instead.`, components: [] };
-      await (action === 'restartyes' ? interaction.update(msg) : interaction.reply({ ...msg, ephemeral: true }));
+      await (action === 'restartyes' ? interaction.update(msg) : interaction.reply({ ...msg, flags: MessageFlags.Ephemeral }));
       return;
     }
     const n = Object.keys(st.players).length;
@@ -1169,21 +1298,21 @@ async function handleButton(interaction) {
       );
       await interaction.reply({
         content: `${n} player${n === 1 ? ' is' : 's are'} on ${game.name} and will be kicked for a few minutes. Restart anyway?`,
-        components: [row], ephemeral: true,
+        components: [row], flags: MessageFlags.Ephemeral,
       });
       return;
     }
     const msg = { content: `Restarting ${game.name}: it saves, stops, updates and starts again. I will ping you here when it is up.`, components: [] };
-    await (action === 'restartyes' ? interaction.update(msg) : interaction.reply({ ...msg, ephemeral: true }));
+    await (action === 'restartyes' ? interaction.update(msg) : interaction.reply({ ...msg, flags: MessageFlags.Ephemeral }));
     try {
       await restart(guildId, game, userId);
     } catch (err) {
-      await interaction.followUp({ content: `Could not restart ${game.name}: ${err.message}.`, ephemeral: true }).catch(() => {});
+      await interaction.followUp({ content: `Could not restart ${game.name}: ${err.message}.`, flags: MessageFlags.Ephemeral }).catch(() => {});
     }
     return;
   }
 
-  await interaction.reply({ content: 'That button is not wired to anything any more.', ephemeral: true });
+  await interaction.reply({ content: 'That button is not wired to anything any more.', flags: MessageFlags.Ephemeral });
 }
 
 // ---------------------------------------------------------------------------
@@ -1236,6 +1365,15 @@ function startGameServers(discordClient) {
     }
   })();
 
+  const calendar = () => {
+    for (const guildId of guilds) {
+      checkCalendar(guildId).catch((err) => console.warn(`[GameServers] Could not read the calendar: ${err?.message || err}`));
+    }
+  };
+  setInterval(calendar, CALENDAR_CHECK_MS).unref();
+  // After the restore above has had its turn, so a game that was up is not started twice.
+  setTimeout(calendar, 60_000).unref();
+
   let ticking = false;
   setInterval(async () => {
     if (ticking) return;
@@ -1257,4 +1395,5 @@ module.exports = {
   startGameServers, isGameServerButton, handleButton, startFromChat, gameKeys,
   // for tests
   scrub, buildPanel, buildCompact, countComponents, stopDue, tick, restore, stateOf, allowed,
+  joinLine, gamesForEvent, checkCalendar,
 };

@@ -26,6 +26,17 @@ To add another game: a `case` entry in `gameserver` (its unit, the log line that
 means the world saved, how long to wait for it) and an entry under
 `gameServers.games` in `config/guilds.json`.
 
+## Sheogorath's own unit
+
+`sheogorath.service` here is the copy of `/etc/systemd/system/sheogorath.service`.
+It is ordered after `network-online.target`, so a reboot does not start him
+before DNS is up:
+
+```sh
+sudo install -m 644 sheogorath.service /etc/systemd/system/sheogorath.service
+sudo systemctl daemon-reload
+```
+
 ## 7 Days to Die
 
 Native Linux server (app 294420) in `/home/allisteras/7daystodie`, run as
@@ -49,7 +60,7 @@ Installed 2026-12-07 as a Windows build under Wine (app 2278520), in
 ```sh
 ~/steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir ~/enshrouded +login anonymous +app_update 2278520 validate +quit
 WINEPREFIX=~/.wine-enshrouded WINEARCH=win64 WINEDEBUG=-all wineboot -i
-sudo install -m 644 enshrouded.service /etc/systemd/system/enshrouded.service
+sudo install -m 644 enshrouded.service /etc/systemd/system/enshrouded.service   # KillMode=mixed: see the unit
 sudo systemctl daemon-reload            # not enabled: the bot starts it
 ```
 

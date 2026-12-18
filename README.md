@@ -414,6 +414,8 @@ The games hosted on Leviathan (Dragonwilds, for now) are started from Discord in
 - **Idle Stop**: once nobody has been on for 48 hours (`idleHours`), counted from the Start, the last player leaving, or the last Keep Up, he stops it. Six hours before (`warnHours`), he posts a warning that pings whoever pressed Start, Keep Up or Get password during that run.
 - **Keep Up**: anyone. It resets the Idle time.
 - **Get password**: anyone. It answers privately.
+- **Joins**: when someone joins a game he says so in a line under the panels ("**Allister** just hopped on **RuneScape: Dragonwilds**"), pinging nobody, and not twice for the same player within ten minutes. A game whose log gives no names (Enshrouded) gets "Someone". Set `gameServers.joinChannel` to say it in another channel instead, or `announceJoins: false` on a game to say nothing.
+- **Scheduled events**: a game named in a Discord scheduled event (in its name, description or location, by the game's key, name or one of its `aliases`) is Started 30 minutes before the event (`gameServers.eventLeadMinutes`), or kept up if it is already running. Its Idle time then counts from the event's start. `gameServers.startForEvents: false` turns it off.
 - **Stop**: Creators only, and only when nobody is on.
 - **Restart**: anyone, while it is online. It saves and stops, then starts again (so it updates too), and pings whoever pressed it when it is back. If people are on, it asks first, since they will be kicked for a few minutes. It is not counted as a crash, and it resets the Idle time like Keep Up.
 

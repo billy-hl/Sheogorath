@@ -40,6 +40,10 @@ _Avoid_: Empty, inactive, unused
 The Stop Sheogorath makes on his own once a Game Server has been Idle for 48 hours.
 _Avoid_: Auto-shutdown, timeout
 
+**Event Start**:
+The Start Sheogorath makes on his own ahead of a scheduled Discord event that names a Game Server.
+_Avoid_: Auto-start, pre-warm
+
 **Keep Up**:
 A request, made from the Idle Stop warning, that resets a Game Server's Idle time.
 _Avoid_: Extend, snooze

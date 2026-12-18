@@ -35,8 +35,19 @@ const LINE_CHARS = 300;
 /** guildId -> [{ at, channelId, channelName, author, content, hadAttachments }] */
 const byGuild = new Map();
 
+/**
+ * Messages he deleted himself to stand in for (a bare link he reposted as
+ * media). Not withdrawn by anyone, so not recorded.
+ */
+const ownRemovals = new Set();
+function ignoreDeletion(messageId) {
+  ownRemovals.add(messageId);
+  setTimeout(() => ownRemovals.delete(messageId), 60_000).unref?.();
+}
+
 /** Record one deletion. Called from the messageDelete listener. */
 function remember(message) {
+  if (ownRemovals.delete(message.id)) return;
   const guildId = message.guildId || message.guild?.id;
   if (!guildId) return;
   // What he may not read, he may not remember having seen deleted either.
@@ -123,4 +134,4 @@ function watchDeletions(client) {
   });
 }
 
-module.exports = { watchDeletions, deletionsFor, asksAboutDeletions, remember, KEEP, WINDOW_MS };
+module.exports = { watchDeletions, deletionsFor, asksAboutDeletions, remember, KEEP, WINDOW_MS, ignoreDeletion };

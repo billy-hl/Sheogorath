@@ -4,6 +4,7 @@ const path = require('path');
 const { promisify } = require('util');
 const exec = promisify(require('child_process').exec);
 const { GuildPremiumTier } = require('discord.js');
+const { ignoreDeletion } = require('./deletions');
 
 /**
  * The half of link mirroring that doesn't care where the media came from:
@@ -75,6 +76,13 @@ const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
 async function mirrorLinks(message, { tag, urls, labels, download }) {
   if (!fs.existsSync(TEMP_DIR)) fs.mkdirSync(TEMP_DIR, { recursive: true });
 
+  // A message that is nothing but links is replaced: Sheogorath posts the
+  // media himself, credits who shared it, and deletes the bare link. Only
+  // when every link came through; otherwise the original stays.
+  const replace = isOnlyLinks(message, urls);
+  const post = replace ? creditedSender(message) : (payload) => message.reply(payload);
+  let allPosted = true;
+
   for (const url of urls) {
     if (!checkRateLimit(message.channel.id)) {
       console.log(`[${tag}] Rate limit hit in channel ${message.channel.id} — skipping ${url}`);
@@ -92,6 +100,7 @@ async function mirrorLinks(message, { tag, urls, labels, download }) {
 
       const files = fs.readdirSync(dlDir).map(f => path.join(dlDir, f));
       if (files.length === 0) {
+        allPosted = false;
         if (failure === null) {
           refundRateLimit(message.channel.id);
         } else {
@@ -100,17 +109,70 @@ async function mirrorLinks(message, { tag, urls, labels, download }) {
         continue;
       }
 
-      await postFiles(message, files, tag, labels);
+      const sent = await postFiles(message, files, tag, labels, post, replace ? url : null);
+      if (sent === 0) allPosted = false;
     } catch (error) {
+      allPosted = false;
       console.error(`[${tag}] Unexpected error:`, error.message);
     } finally {
       fs.rmSync(dlDir, { recursive: true, force: true });
     }
   }
+
+  if (replace && allPosted) {
+    try {
+      ignoreDeletion(message.id);
+      await message.delete();
+      console.log(`[${tag}] Replaced link-only message from ${message.author.username}`);
+    } catch (err) {
+      console.error(`[${tag}] Could not delete the original link message:`, err.message);
+    }
+  }
 }
 
-async function postFiles(message, files, tag, labels) {
+const URL_TOKEN = /^<?(https?:\/\/\S+?)>?$/i;
+
+/** x.com and twitter.com are one site, and www./mobile./vm. don't matter. */
+function siteOf(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^(?:www|mobile|m|vm|vt|old|new)\./, '');
+    return host === 'twitter.com' ? 'x.com' : host;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when the message is only links to the site being mirrored: no words,
+ * no attachments, and no link to anywhere else that deleting it would lose.
+ */
+function isOnlyLinks(message, urls) {
+  if (message.attachments?.size) return false;
+  const sites = new Set(urls.map(siteOf));
+  const tokens = message.content.trim().split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every((t) => {
+    const m = t.match(URL_TOKEN);
+    return m && sites.has(siteOf(m[1]));
+  });
+}
+
+/**
+ * Posts that stand in for a deleted message: sent to the channel (as a reply
+ * to whatever the original replied to, if anything), naming the sharer
+ * without pinging them.
+ */
+function creditedSender(message) {
+  const replyTo = message.reference?.messageId;
+  return (payload) => message.channel.send({
+    ...payload,
+    allowedMentions: { parse: [] },
+    ...(replyTo ? { reply: { messageReference: replyTo, failIfNotExists: false } } : {}),
+  });
+}
+
+async function postFiles(message, files, tag, labels, post, sourceUrl) {
   const budgetMB = uploadBudgetMB(message.guild);
+  let sent = 0;
 
   for (const filePath of files) {
     const ext = path.extname(filePath).toLowerCase();
@@ -136,10 +198,18 @@ async function postFiles(message, files, tag, labels) {
       continue;
     }
 
-    const label = `${isVideo ? labels.video : labels.photo} from ${message.author}:`;
+    let label = `${isVideo ? labels.video : labels.photo} from ${message.author}:`;
+    if (sourceUrl) {
+      // The original is about to go, so the link and (for an old message
+      // being caught up on) when it was shared go with the media.
+      const ageMs = Date.now() - message.createdTimestamp;
+      const when = ageMs > 10 * 60 * 1000 ? ` <t:${Math.floor(message.createdTimestamp / 1000)}:R>` : '';
+      label = `${isVideo ? labels.video : labels.photo} shared by ${message.author}${when} · <${sourceUrl}>`;
+    }
 
     try {
-      await message.reply({ content: label, files: [finalPath] });
+      await post({ content: label, files: [finalPath] });
+      sent++;
       console.log(`[${tag}] Sent ${isVideo ? 'video' : 'photo'}: ${path.basename(finalPath)}`);
     } catch (sendErr) {
       const finalSizeMB = fs.statSync(finalPath).size / (1024 * 1024);
@@ -149,6 +219,7 @@ async function postFiles(message, files, tag, labels) {
       try { await message.reply('❌ Grabbed that one, but Discord refused the upload.'); } catch { /* ignore */ }
     }
   }
+  return sent;
 }
 
 async function compressVideo(inputPath, outputPath, message, budgetMB, tag) {

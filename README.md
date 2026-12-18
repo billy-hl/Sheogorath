@@ -206,6 +206,13 @@ Every join, leave and move between voice channels is written to `data/voice-log/
 
 Who is in voice now, and since when, is kept in `data/voice-log/open.json` so a restart doesn't lose it. Discord says nothing about what happened while the bot was down, so at startup it compares: anyone who left in the meantime is logged as leaving at the last time the bot was known to be running (it notes that every five minutes), and anyone who joined is logged as joining at startup. Both are marked approximate, shown with a `~`.
 
+### 🔊 Voice rooms
+*Runs where the guild has a `voiceRooms` block; no feature flag.*
+
+Joining the lobby channel (**➕ Create room**) makes you a voice channel of your own and moves you into it. It is deleted when the last person leaves; bots don't count. The owner renames it or sets a user limit from Discord's own channel settings. Everything else about who can see and join it comes from the category.
+
+`voiceRooms` takes `lobby` (the lobby's channel ID) or `lobbyName` (he makes the lobby at startup and saves its ID), `category` (where rooms go; default, beside the lobby), `maxPerUser` (default 2; at the limit, joining the lobby puts you back in your own room), `maxTotal` (default 10) and `namePattern` (default `{user}'s room`). To switch it off, remove the block and delete the lobby.
+
 ### 📊 Utility
 - `/health` - Check bot health and service status
 

@@ -18,19 +18,75 @@
  *   repeatable, so without a cap it is a one-click way to fill the channel list
  *   and the audit log. Past their limit, a member is moved into a room they
  *   already own instead of getting another.
+ *
+ * The lobby itself is made at startup when the config names one (`lobbyName`)
+ * that isn't there, and its ID is written back to config/guilds.json.
  */
-const { ChannelType, PermissionFlagsBits } = require('discord.js');
-const { getGuildConfig, guildIds } = require('../config/guilds');
+const { ChannelType, OverwriteType, PermissionFlagsBits } = require('discord.js');
+const { getGuildConfig, guildIds, updateGuildConfig } = require('../config/guilds');
 const { getGuildState, setGuildState } = require('../storage/state');
 
 const NAME_MAX = 100;
+const UNKNOWN_CHANNEL = 10003;
+
+// Members whose room is being made right now. Making one takes a few requests,
+// and until it is in guild state the limits below can't see it.
+const making = new Map(); // guildId -> Set of member IDs
 
 const roomsFor = (guildId) => getGuildState(guildId).voiceRooms || {};
-const saveRooms = (guildId, rooms) => setGuildState(guildId, { voiceRooms: rooms });
+
+// Both read the state again each time: other rooms come and go while a request
+// to Discord is in flight, and saving an older copy would forget them.
+const remember = (guildId, channelId, ownerId) =>
+  setGuildState(guildId, { voiceRooms: { ...roomsFor(guildId), [channelId]: ownerId } });
+function forget(guildId, channelId) {
+  const rooms = { ...roomsFor(guildId) };
+  delete rooms[channelId];
+  setGuildState(guildId, { voiceRooms: rooms });
+}
+
+const isEmpty = (channel) => channel.members.filter((m) => !m.user.bot).size === 0;
+
+/**
+ * Delete a room of ours. One that could not be deleted stays on the books, so
+ * the next startup sweep tries again.
+ */
+async function remove(channel, reason) {
+  try {
+    await channel.delete(reason);
+  } catch (err) {
+    if (err?.code !== UNKNOWN_CHANNEL) {
+      console.warn(`[VoiceRooms] ${channel.guild.name}: could not remove "${channel.name}": ${err?.message || err}`);
+      return false;
+    }
+  }
+  forget(channel.guild.id, channel.id);
+  return true;
+}
 
 function nameFor(member, pattern) {
-  const raw = (pattern || "{user}'s room").replace('{user}', member.displayName);
+  const raw = (pattern || "{user}'s room").replace('{user}', () => member.displayName);
   return raw.slice(0, NAME_MAX);
+}
+
+/**
+ * Make a voice channel with exactly its category's permissions.
+ *
+ * Overwrites given at creation replace the category's instead of adding to
+ * them, which would open a room to people the category shuts out (a Timeout
+ * role, say). So none are given, and anything extra is added afterwards.
+ */
+async function createVoice(guild, name, parent, reason) {
+  const channel = await guild.channels.create({
+    name, type: ChannelType.GuildVoice, parent: parent || undefined, reason,
+  });
+  try {
+    if (channel.permissionsLocked === false) await channel.lockPermissions();
+  } catch (err) {
+    await channel.delete('could not match the category\'s permissions').catch(() => {});
+    throw err;
+  }
+  return channel;
 }
 
 /** Create a room for `member` and move them into it. */
@@ -39,63 +95,67 @@ async function spawn(member, cfg) {
   const lobby = guild.channels.cache.get(cfg.lobby);
   const parent = cfg.category || lobby?.parentId || null;
 
-  const channel = await guild.channels.create({
-    name: nameFor(member, cfg.namePattern),
-    type: ChannelType.GuildVoice,
-    parent,
-    // Inherits the category, so an open category makes open rooms. The owner
-    // gets manage rights over this one channel and nothing else: rename it, set a
-    // user limit, drag people out of it.
-    permissionOverwrites: [
-      { id: member.id, allow: [PermissionFlagsBits.ManageChannels, PermissionFlagsBits.MoveMembers] },
-    ],
-    reason: `voice room for ${member.user.username}`,
-  });
+  const channel = await createVoice(guild, nameFor(member, cfg.namePattern), parent,
+    `voice room for ${member.user.username}`);
+  remember(guild.id, channel.id, member.id);
 
-  const rooms = roomsFor(guild.id);
-  rooms[channel.id] = member.id;
-  saveRooms(guild.id, rooms);
+  // Manage Channel on this one channel and nothing else: the owner can rename
+  // it and set its user limit from Discord's own channel settings.
+  const owns = await channel.permissionOverwrites.create(member.id,
+    { ManageChannels: true }, { type: OverwriteType.Member, reason: 'their voice room' })
+    .then(() => true, (err) => {
+      console.warn(`[VoiceRooms] ${guild.name}: could not hand "${channel.name}" to its owner: ${err?.message || err}`);
+      return false;
+    });
 
-  // If they left the lobby between joining and this point, the move throws and
-  // the room is deleted on the next empty check rather than lingering.
-  await member.voice.setChannel(channel).catch(() => {});
+  try {
+    await member.voice.setChannel(channel);
+  } catch {
+    // They left the lobby before the room was ready. Nobody will ever leave
+    // this room, so nothing else would delete it.
+    if (isEmpty(channel)) await remove(channel, 'its owner left before it was ready');
+    return;
+  }
   console.log(`[VoiceRooms] ${guild.name}: made "${channel.name}" for ${member.user.username}.`);
-  return channel;
+
+  if (owns) {
+    await channel.send({
+      content: `<@${member.id}>, this room is yours. Edit the channel to rename it or set a user limit. It goes away when everyone leaves.`,
+      allowedMentions: { parse: [] },
+    }).catch(() => {});
+  }
 }
 
 async function onVoiceStateUpdate(oldState, newState) {
   const guild = newState.guild || oldState.guild;
-  const cfg = getGuildConfig(guild.id)?.voiceRooms;
-  if (!cfg?.lobby) return;
 
   // --- Someone left a room of ours: delete it once it is empty. ---
+  // Before the config check, so switching the rooms off still clears them away.
   const left = oldState.channelId;
-  if (left && left !== newState.channelId) {
-    const rooms = roomsFor(guild.id);
-    if (rooms[left]) {
-      const channel = guild.channels.cache.get(left);
-      if (!channel) {
-        delete rooms[left];
-        saveRooms(guild.id, rooms);
-      } else if (channel.members.filter((m) => !m.user.bot).size === 0) {
-        await channel.delete('voice room empty').catch(() => {});
-        delete rooms[left];
-        saveRooms(guild.id, rooms);
-        console.log(`[VoiceRooms] ${guild.name}: removed "${channel.name}".`);
-      }
+  if (left && left !== newState.channelId && roomsFor(guild.id)[left]) {
+    const channel = guild.channels.cache.get(left);
+    if (!channel) {
+      forget(guild.id, left);
+    } else if (isEmpty(channel) && await remove(channel, 'voice room empty')) {
+      console.log(`[VoiceRooms] ${guild.name}: removed "${channel.name}".`);
     }
   }
 
   // --- Someone joined the lobby: give them a room. ---
-  if (newState.channelId !== cfg.lobby) return;
+  const cfg = getGuildConfig(guild.id)?.voiceRooms;
+  // Mutes and deafens land here too; only arriving counts.
+  if (!cfg?.lobby || newState.channelId !== cfg.lobby || left === cfg.lobby) return;
   const member = newState.member;
   if (!member || member.user.bot) return;
 
-  const rooms = roomsFor(guild.id);
-  const live = Object.entries(rooms).filter(([id]) => guild.channels.cache.has(id));
+  if (!making.has(guild.id)) making.set(guild.id, new Set());
+  const busy = making.get(guild.id);
+  if (busy.has(member.id)) return;
+
+  const live = Object.entries(roomsFor(guild.id)).filter(([id]) => guild.channels.cache.has(id));
   const mine = live.filter(([, ownerId]) => ownerId === member.id);
 
-  if (mine.length >= (cfg.maxPerUser || 2)) {
+  if (mine.length >= cfg.maxPerUser) {
     // At their limit. Put them in one they already own rather than leaving them
     // sitting in the lobby wondering why nothing happened.
     const existing = guild.channels.cache.get(mine[0][0]);
@@ -103,48 +163,67 @@ async function onVoiceStateUpdate(oldState, newState) {
     console.log(`[VoiceRooms] ${guild.name}: ${member.user.username} is at their room limit.`);
     return;
   }
-  if (live.length >= (cfg.maxTotal || 10)) {
+  if (live.length + busy.size >= cfg.maxTotal) {
     console.warn(`[VoiceRooms] ${guild.name}: at ${cfg.maxTotal} rooms, refusing to make another.`);
     return;
   }
 
+  busy.add(member.id);
   try {
     await spawn(member, cfg);
   } catch (err) {
     console.warn(`[VoiceRooms] ${guild.name}: could not make a room: ${err?.message || err}`);
+  } finally {
+    busy.delete(member.id);
   }
+}
+
+/** Make the lobby the config names, if it isn't there, and save its ID. */
+async function ensureLobby(guild, cfg) {
+  if (!cfg.lobbyName || (cfg.lobby && guild.channels.cache.has(cfg.lobby))) return;
+  const parent = cfg.category || null;
+  // One of that name already there is the one meant.
+  const lobby = guild.channels.cache.find((c) => c.type === ChannelType.GuildVoice
+      && c.name === cfg.lobbyName && (!parent || c.parentId === parent))
+    || await createVoice(guild, cfg.lobbyName, parent, 'join this to get a voice room');
+  updateGuildConfig(guild.id, { voiceRooms: { lobby: lobby.id } });
+  console.log(`[VoiceRooms] ${guild.name}: the lobby is "${lobby.name}" (${lobby.id}).`);
 }
 
 /**
- * Delete rooms that emptied while the bot was down.
+ * At startup: make a missing lobby, and delete rooms that emptied while the
+ * bot was down.
  *
- * Without this a room whose last occupant left during a restart is never seen
- * to empty, and stays forever.
+ * Without the second a room whose last occupant left during a restart is never
+ * seen to empty, and stays forever.
  */
-async function sweepOrphans(client) {
+async function startVoiceRooms(client) {
   for (const guildId of guildIds()) {
     const cfg = getGuildConfig(guildId)?.voiceRooms;
-    if (!cfg?.lobby) continue;
+    const rooms = Object.keys(roomsFor(guildId));
+    if (!cfg && !rooms.length) continue;
     const guild = await client.guilds.fetch(guildId).catch(() => null);
     if (!guild) continue;
-    await guild.channels.fetch().catch(() => {});
-
-    const rooms = roomsFor(guildId);
-    let removed = 0;
-    for (const id of Object.keys(rooms)) {
-      const channel = guild.channels.cache.get(id);
-      if (!channel) { delete rooms[id]; removed++; continue; }
-      if (channel.members.filter((m) => !m.user.bot).size === 0) {
-        await channel.delete('voice room empty at startup').catch(() => {});
-        delete rooms[id];
-        removed++;
-      }
+    // Without the real channel list every room and the lobby would look gone.
+    const fetched = await guild.channels.fetch().catch(() => null);
+    if (!fetched) {
+      console.warn(`[VoiceRooms] ${guild.name}: could not read the channels, leaving the rooms alone.`);
+      continue;
     }
-    if (removed) {
-      saveRooms(guildId, rooms);
-      console.log(`[VoiceRooms] ${guild.name}: swept ${removed} empty room(s) left from before.`);
+
+    let removed = 0;
+    for (const id of rooms) {
+      const channel = guild.channels.cache.get(id);
+      if (!channel) { forget(guildId, id); removed++; }
+      else if (isEmpty(channel) && await remove(channel, 'voice room empty at startup')) removed++;
+    }
+    if (removed) console.log(`[VoiceRooms] ${guild.name}: swept ${removed} empty room(s) left from before.`);
+
+    if (cfg) {
+      await ensureLobby(guild, cfg).catch((err) =>
+        console.warn(`[VoiceRooms] ${guild.name}: could not make the lobby: ${err?.message || err}`));
     }
   }
 }
 
-module.exports = { onVoiceStateUpdate, sweepOrphans };
+module.exports = { onVoiceStateUpdate, startVoiceRooms };

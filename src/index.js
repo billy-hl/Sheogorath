@@ -57,7 +57,7 @@ const { scheduleUfcReminders } = require('./services/ufcReminders');
 const { scheduleEvents } = require('./services/events');
 const { scheduleLedger, isLedgerButton, handleButton: handleLedgerButton } = require('./services/ledger');
 const { startGameServers, isGameServerButton, handleButton: handleGameServerButton } = require('./services/gameServers');
-const { onVoiceStateUpdate: onVoiceRoomUpdate, sweepOrphans } = require('./services/voicerooms');
+const { onVoiceStateUpdate: onVoiceRoomUpdate, startVoiceRooms } = require('./services/voicerooms');
 const { onVoiceStateUpdate: onVoiceLogUpdate, startVoiceLog } = require('./services/voiceLog');
 const { onMessage: countActivity, onPresence: onActivityPresence, startActivity, flushAll: flushActivity } = require('./services/activity');
 const { heardFrom } = require('./services/nudges');
@@ -233,13 +233,10 @@ client.once(Events.ClientReady, async () => {
   startActivity(client).catch(err =>
     console.error('[Activity] Startup failed:', err?.message || err));
 
-  // Clear away voice rooms that emptied while we were down.
-  try {
-    sweepOrphans(client).catch(err =>
-      console.error('[VoiceRooms] Startup sweep failed:', err?.message || err));
-  } catch (err) {
-    console.error('[VoiceRooms] Startup sweep failed:', err?.message || err);
-  }
+  // Make the voice rooms' lobby if it is missing, and clear away rooms that
+  // emptied while we were down.
+  startVoiceRooms(client).catch(err =>
+    console.error('[VoiceRooms] Startup failed:', err?.message || err));
 
   // Announce new uploads. Isolated like the rest — a feed being unreachable
   // must not stop the bot booting.

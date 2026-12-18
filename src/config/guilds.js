@@ -511,9 +511,13 @@ function normalizeGuild(id, raw) {
     // (services/dmRelay.js). Unset, DMs are ignored.
     dmRelay: raw.dmRelay && SNOWFLAKE.test(String(raw.dmRelay.channel || '')) ? { channel: raw.dmRelay.channel } : null,
     // Join-to-create voice rooms. `lobby` is the channel joining which makes
-    // you one; absent, services/voicerooms.js ignores the guild entirely.
-    voiceRooms: raw.voiceRooms && typeof raw.voiceRooms === 'object' && raw.voiceRooms.lobby ? {
-      lobby: raw.voiceRooms.lobby,
+    // you one. With `lobbyName` set, services/voicerooms.js makes the lobby
+    // itself when it is missing and fills in `lobby`. With neither, no rooms.
+    voiceRooms: raw.voiceRooms && typeof raw.voiceRooms === 'object'
+        && (raw.voiceRooms.lobby || raw.voiceRooms.lobbyName) ? {
+      lobby: raw.voiceRooms.lobby || null,
+      lobbyName: typeof raw.voiceRooms.lobbyName === 'string' && raw.voiceRooms.lobbyName.trim()
+        ? raw.voiceRooms.lobbyName.trim().slice(0, 100) : null,
       // Where rooms are created. Null means alongside the lobby, which is
       // usually right — a room should inherit the lobby's own visibility.
       category: raw.voiceRooms.category || null,

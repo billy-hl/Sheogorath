@@ -201,6 +201,13 @@
       "channel": "1553966538632077402",
       "game": "Wardogs"
     },
+    "voiceRooms": {
+      "lobbyName": "➕ Create room",
+      "category": "380486887309180930",
+      "maxPerUser": 1,
+      "maxTotal": 10,
+      "namePattern": "{user}'s room"
+    },
     "gameServers": {
       "channelName": "game-servers",
       "roleName": "Wabbagang",

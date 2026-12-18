@@ -23,8 +23,8 @@ case "$game" in
     save_wait=480
     ;;
   enshrouded)
-    # Nothing to wait for: it is only ever stopped with nobody on, and it has
-    # saved since the last player left.
+    # Nothing to wait for: its unit stops it with SIGINT to the game process
+    # alone (KillMode=mixed), and it saves on its way down.
     unit=enshrouded.service
     save_re=''
     save_wait=0

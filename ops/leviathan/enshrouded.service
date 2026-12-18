@@ -20,9 +20,15 @@ Environment=WINEARCH=win64
 # Update first. The leading "-" means a Steam outage doesn't block the start.
 ExecStartPre=-/home/allisteras/steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir /home/allisteras/enshrouded +login anonymous +app_update 2278520 +quit
 ExecStart=/usr/bin/wine64 /home/allisteras/enshrouded/enshrouded_server.exe
+# Stop gently. SIGINT is the game's Ctrl-C: it saves, tears itself down and
+# exits in about a second. KillMode=mixed sends it to the game process alone.
+# Sent to the whole group (the default) it also reached wineserver, which
+# killed the game on the spot (status=9/KILL) before it could do any of that.
+# Wine's helpers are cleared away once the game has gone.
 KillSignal=SIGINT
+KillMode=mixed
 TimeoutStartSec=20min
-TimeoutStopSec=60
+TimeoutStopSec=120
 Restart=on-failure
 RestartSec=30
 SuccessExitStatus=0 130 143

@@ -30,7 +30,7 @@ module.exports = {
       read = await gold.readGold({ allowStale: true });
     } catch (err) {
       console.warn(`[WardogsGold] /gold failed: ${err?.message || err}`);
-      return interaction.editReply("❌ Neither gold tracker could be reached. Try again in a bit.");
+      return interaction.editReply("❌ The gold tracker could not be reached. Try again in a bit.");
     }
     return interaction.editReply({ ...gold.goldMessage(read, { days, bars }), allowedMentions: { parse: [] } });
   },

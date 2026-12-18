@@ -6,13 +6,13 @@
  * The in-game Gold Exchange sets one cash price per bar a day, turning over at
  * midnight UTC. Bulkhead publishes it nowhere outside the game, and reading it
  * from the game's servers is what got /wardogs switched off (the EULA), so it
- * comes from the community trackers that put it on a public web page: WARDOGS
- * Hub first, WARDOGS Stats when the Hub is down or behind. Both credit the same
- * community data (MetaForge, whose own site refuses bots). On the 50 days they
- * shared when this was written, they agreed on every one.
+ * comes from the community tracker that puts it on a public web page: WARDOGS
+ * Hub, which credits MetaForge's community data (MetaForge's own site refuses
+ * bots). WARDOGS Stats was read alongside it until 2026-12, when its gold page
+ * went away (404 on every read).
  *
  * Once a guild has today's price nothing more is fetched until the next
- * midnight UTC. Until then, both pages are read every quarter of an hour.
+ * midnight UTC. Until then, the page is read every quarter of an hour.
  * /gold reuses any read up to ten minutes old.
  */
 const axios = require('axios');
@@ -50,18 +50,8 @@ function parseHub(html) {
   return tidy(JSON.parse(m[1]).map((p) => ({ date: p.date, rate: p.rate })));
 }
 
-/** WARDOGS Stats is a Next.js page; its chart's points sit in the page data as {ts, value}. */
-function parseStats(html) {
-  const text = html.replace(/\\"/g, '"');
-  const points = [...text.matchAll(/"ts":(\d{12,14}),"value":(\d+(?:\.\d+)?)/g)]
-    .map((m) => ({ date: new Date(Number(m[1])).toISOString().slice(0, 10), rate: Number(m[2]) }));
-  if (!points.length) throw new Error('no {ts, value} points');
-  return tidy(points);
-}
-
 const SOURCES = [
   { name: 'WARDOGS Hub', url: 'https://wardogshub.gg/gold-market/', parse: parseHub },
-  { name: 'WARDOGS Stats', url: 'https://wardogstats.app/gold', parse: parseStats },
 ];
 
 async function readSource(source) {
@@ -79,9 +69,9 @@ let cache = null;
 let inFlight = null;
 
 /**
- * Both trackers, read side by side. The one with the later last day wins, and
- * the Hub on a tie. A page whose layout changed fails its own parse rather
- * than handing back nonsense, and the other still answers.
+ * Every tracker in SOURCES, read side by side (there is one today). The one
+ * with the later last day wins, and the first listed on a tie. A page whose
+ * layout changed fails its own parse rather than handing back nonsense.
  */
 async function fetchGold() {
   const results = await Promise.allSettled(SOURCES.map(readSource));
@@ -89,15 +79,9 @@ async function fetchGold() {
   results.forEach((r, i) => {
     if (r.status === 'rejected') console.warn(`[WardogsGold] ${SOURCES[i].name}: ${r.reason?.response?.status || ''} ${r.reason?.message || r.reason}`);
   });
-  if (!good.length) throw new Error('Neither gold tracker could be read');
+  if (!good.length) throw new Error('The gold tracker could not be read');
 
   const best = good.reduce((a, b) => (b.series.at(-1).date > a.series.at(-1).date ? b : a));
-  if (good.length === 2) {
-    const [a, b] = good.map((g) => g.series.at(-1));
-    if (a.date === b.date && a.rate !== b.rate) {
-      console.warn(`[WardogsGold] The trackers disagree on ${a.date}: ${a.rate} vs ${b.rate}. Using ${best.source.name}.`);
-    }
-  }
   return { ...best, at: Date.now() };
 }
 
@@ -143,7 +127,7 @@ function summarize(series, days) {
   const weekAgo = series.find((p) => p.date === shiftDay(last.date, -7)) || null;
   const from = days ? shiftDay(last.date, -(days - 1)) : LAUNCH;
   const window = series.filter((p) => p.date >= from);
-  // The first day of a tie, as the trackers name it.
+  // The first day of a tie, as the tracker names it.
   const low = window.reduce((a, b) => (b.rate < a.rate ? b : a));
   const high = window.reduce((a, b) => (b.rate > a.rate ? b : a));
   return { last, prev, weekAgo, window, low, high };
@@ -163,7 +147,7 @@ function goldMessage(read, { days = 30, bars = null } = {}) {
 
   const lines = [];
   if (last.date !== today) {
-    lines.push(`The trackers don't have today's rate yet. This is ${dayLabel(last.date)}'s.`);
+    lines.push(`The tracker doesn't have today's rate yet. This is ${dayLabel(last.date)}'s.`);
   }
   if (prev) {
     const when = prev.date === shiftDay(last.date, -1) ? 'since yesterday' : `since ${dayLabel(prev.date)}`;
@@ -176,7 +160,7 @@ function goldMessage(read, { days = 30, bars = null } = {}) {
     const next = Math.floor((Date.parse(`${today}T00:00:00Z`) + DAY_MS) / 1000);
     lines.push(`It holds until midnight UTC, <t:${next}:t> your time (<t:${next}:R>).`);
   }
-  if (read.stale) lines.push('-# The trackers could not be reached just now. This is the last read.');
+  if (read.stale) lines.push('-# The tracker could not be reached just now. This is the last read.');
 
   const embed = new EmbedBuilder()
     .setColor(GOLD)
@@ -293,7 +277,6 @@ module.exports = {
   readGold,
   goldMessage,
   parseHub,
-  parseStats,
   summarize,
   compactMoney,
 };

@@ -1,0 +1,9 @@
+# One line ending everywhere: the bot runs on Linux, and CRLF from a Windows
+# checkout shows up as noise in every diff.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.woff2 binary
